@@ -230,7 +230,9 @@ statements, constants and variables, controllers, `set` commands, the
 `post_expansion` and `adjustments` lists, and any `Lattice` that was not the one
 expanded. The girders live here too, under `PALS: girders`, since they are
 outside the lattice; each carries the `FloorP` and `ShiftedFloorP` the
-expansion computed for it.
+expansion computed for it. When random numbers were drawn under a seed the
+system chose, a `PALS: random_seeds` list records it (see
+[Random numbers](expressions.md#random-numbers)).
 
 A definition substituted into the lattice is *copied* rather than moved, so it
 appears in both places: `d1` above is in the expanded lattice twice and still

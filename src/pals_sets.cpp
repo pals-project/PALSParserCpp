@@ -544,8 +544,9 @@ void run_facility_list(ryml::Tree& t, const std::vector<size_t>& entries,
 }
 
 // Run the `set` commands of the `post_expansion` list against the expanded
-// lattice, resetting the random number sequence at each `random_seed`. Order still matters -- a later set sees what an earlier one wrote --
-// but every set sees the whole lattice, since it has already been built.
+// lattice, resetting the random number sequence at each `random_seed`. Order
+// still matters -- a later set sees what an earlier one wrote -- but every set
+// sees the whole lattice, since it has already been built.
 void run_post_expansion_sets(ryml::Tree& t, size_t lat_node,
                              const std::vector<size_t>& entries,
                              Provenance& prov, ProblemList& problems,

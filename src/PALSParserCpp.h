@@ -393,8 +393,8 @@ YAML_API void free_lattice_problems(struct problem_list problems);
  *
  * @param expr Null-terminated expression string.
  * @param ok   Optional out-param. Set to true on success, false on a parse
- *             error, unknown identifier/species, or a
- *             non-finite result. May be NULL.
+ *             error, unknown identifier/species, or a non-finite result. May be
+ *             NULL.
  * @return The evaluated value on success, or 0.0 on failure.
  */
 YAML_API double evaluate_pals_expression(const char* expr, bool* ok);

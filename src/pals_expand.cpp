@@ -334,15 +334,6 @@ static void build_lattice(ParsedData& work, size_t lat_node,
     link_fork_connections(t, lat_node);
 }
 
-// Builds the `expanded`, `full_expanded` and `adjunct` trees from `combined`.
-//
-// Expansion has to run on the whole document at once — the lattice pulls in
-// element and beamline definitions from the rest of the file — so it happens on
-// a single throwaway work tree, which is then cut up: the root lattice is taken
-// twice, once whole as `full_expanded` and once pruned back to the author's
-// inputs as `expanded`, and `adjunct` takes everything the lattice left behind.
-// All three record provenance straight back to `combined`, so the work tree can
-// be discarded.
 // Record in the adjunct, as `PALS: random_seeds`, each seed the system chose
 // that anything was drawn under, so the run can be repeated: `at: start` is the
 // seed the expansion began with (a `random_seed` of it at the head of
@@ -376,6 +367,15 @@ static void record_chosen_seeds(ryml::Tree& t) {
     }
 }
 
+// Builds the `expanded`, `full_expanded` and `adjunct` trees from `combined`.
+//
+// Expansion has to run on the whole document at once — the lattice pulls in
+// element and beamline definitions from the rest of the file — so it happens on
+// a single throwaway work tree, which is then cut up: the root lattice is taken
+// twice, once whole as `full_expanded` and once pruned back to the author's
+// inputs as `expanded`, and `adjunct` takes everything the lattice left behind.
+// All three record provenance straight back to `combined`, so the work tree can
+// be discarded.
 static void make_expanded_and_adjunct(ParsedData* comb,
                                        const char* root_lattice,
                                        ProblemList& problems,

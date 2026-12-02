@@ -14,8 +14,8 @@
  * set of numbers.
  */
 
-#include <functional>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -40,8 +40,8 @@ struct EvalOutcome {
   /**
    * Why evaluation failed, naming the offending symbol -- "unknown constant or
    * variable 'C_LIGHT'; did you mean 'c_light'?". A lower-case sentence
-   * fragment, meant to be appended to a caller's own message. Empty when @ref
-   * @ref ok.
+   * fragment, meant to be appended to a caller's own message. Empty when
+   * @ref ok is true.
    */
   std::string error;
 };

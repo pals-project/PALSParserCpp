@@ -343,6 +343,11 @@ static void evaluate_in_order(ryml::Tree& t, Controllers& cs,
             r.error = "circular initial values";
             return r;
         }
+        if (global.rejects(vars[vi].node)) {
+            init_active.erase(vi);
+            r.error = "it names something defined later";
+            return init_memo[vi] = r;
+        }
         size_t ci = vars[vi].ctrl;
         // Whether a variable this one reads is caught in a cycle, so the
         // failure is reported as the cycle rather than as an unknown name.
@@ -421,7 +426,7 @@ static void evaluate_in_order(ryml::Tree& t, Controllers& cs,
         }
 
         for (size_t vi : c.vars)
-            if (!vars[vi].done) {
+            if (!vars[vi].done && !global.rejects(vars[vi].node)) {
                 std::string msg = "controller '" + c.name + "' variable '" +
                                   vars[vi].name + "': could not evaluate '" +
                                   vars[vi].text + "'";

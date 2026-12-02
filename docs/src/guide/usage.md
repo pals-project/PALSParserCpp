@@ -148,7 +148,9 @@ What gets reported falls into a few groups.
 species, a dangling element‑parameter reference, a reference cycle, a syntax
 error — is left as text and reported. Only values that *look* like expressions
 (an operator, a parenthesis, a `>` reference, or an explicit `expr(...)`) are
-flagged, so a plain name or a label is not mistaken for broken math. See
+flagged, so a plain name or a label is not mistaken for broken math. So is an
+immediate expression that names a constant, variable or element parameter
+defined later. See
 [Evaluating expressions](expressions.md).
 
 **Controllers.** A `control_type` that is neither `ABSOLUTE` nor `RELATIVE`; a

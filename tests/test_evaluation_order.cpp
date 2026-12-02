@@ -507,3 +507,153 @@ TEST_CASE("degrees and amu are built-in constants", "[expr]") {
                       208 * 9.3149410372e8));
     REQUIRE(ok);
 }
+
+// ------------------------------------------------------------
+// Forward references (parameter-values-and-controllers.md, s:expressions)
+// ------------------------------------------------------------
+
+namespace {
+
+// The text of `param` of the first element keyed `ele`.
+std::string text_of(YAMLTreeHandle t, const char* ele, const char* p) {
+    YAMLNodeId v = get_child_by_key(t, find_by_key(t, ele), p);
+    REQUIRE(v != YAML_NULL_ID);
+    char* s = as_string(t, v);
+    std::string out = s ? s : "";
+    yaml_free_string(s);
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("an immediate expression may not name what is defined later",
+          "[expr][lattices][problems]") {
+    struct Case {
+        const char* defs;
+        const char* message;  // the one forward reference reported
+    };
+    const Case cases[] = {
+        // An element parameter, plain, random and delayed.
+        {"    - early: {kind: Drift, length: late>length}\n"
+         "    - late: {kind: Drift, length: 2.0}\n",
+         "early.length: 'late>length' is used before it is defined: late>length"},
+        {"    - early: {kind: Drift, length: late>length}\n"
+         "    - late: {kind: Drift, length: 2 + random()}\n",
+         "early.length: 'late>length' is used before it is defined: late>length"},
+        {"    - early: {kind: Drift, length: late>length}\n"
+         "    - late: {kind: Drift, length: expr(2 + 1)}\n",
+         "early.length: 'late>length' is used before it is defined: late>length"},
+        // An element that only inherits its kind.
+        {"    - base: {kind: Drift, length: 2.0}\n"
+         "    - early: {kind: Drift, length: late>length}\n"
+         "    - late: {inherit: base}\n",
+         "early.length: 'late>length' is used before it is defined: late>length"},
+        // A constant and a variable, the latter in the order of its list.
+        {"    - early: {kind: Drift, length: 2 * k0}\n"
+         "    - late: {kind: Drift, length: 2.0}\n"
+         "    - constants: [{k0: 0.5}]\n",
+         "early.length: 'k0' is used before it is defined: 2 * k0"},
+        {"    - variables: [{var_a: 2 * var_b}, {var_b: 0.3}]\n"
+         "    - early: {kind: Drift, length: 1.0}\n"
+         "    - late: {kind: Drift, length: 2.0}\n",
+         "variables.var_a: 'var_b' is used before it is defined: 2 * var_b"},
+        // The initial value of a controller variable.
+        {"    - c1:\n"
+         "        kind: Controller\n"
+         "        control_type: RELATIVE\n"
+         "        variables: [{cur1: 2 * k0}]\n"
+         "        controls: []\n"
+         "    - early: {kind: Drift, length: 1.0}\n"
+         "    - late: {kind: Drift, length: 2.0}\n"
+         "    - constants: [{k0: 0.5}]\n",
+         "variables.cur1: 'k0' is used before it is defined: 2 * k0"},
+    };
+    for (const Case& c : cases) {
+        INFO(c.defs);
+        struct lattices lat = expand_PALS_string(
+            file(c.defs, "          - early\n          - late\n").c_str(),
+            nullptr);
+        INFO(joined(lat));
+        std::vector<std::string> m = messages(lat);
+        REQUIRE(std::count(m.begin(), m.end(), std::string(c.message)) == 1);
+        for (size_t i = 0; i < lat.problems.count; ++i)
+            if (m[i] == c.message)
+                REQUIRE(lat.problems.items[i].severity == PROBLEM_ERROR);
+        free_all(lat);
+    }
+}
+
+TEST_CASE("a forward reference stays as text wherever it is copied",
+          "[expr][lattices][problems]") {
+    // `copy` inherits the text, and `third` reads it, after `late` is defined;
+    // neither makes a number of it. `delayed` may name what it likes.
+    const std::string doc =
+        file("    - early: {kind: Drift, length: late>length}\n"
+             "    - delayed: {kind: Drift, length: expr(2 * late>length)}\n"
+             "    - late: {kind: Drift, length: 2.0}\n"
+             "    - copy: {inherit: early}\n"
+             "    - third: {kind: Drift, length: 2 * early>length}\n",
+             "          - early\n"
+             "          - delayed\n"
+             "          - late\n"
+             "          - copy\n"
+             "          - third\n",
+             "    - set:\n"
+             "        parameter: late>length\n"
+             "        value: 3.0\n");
+    struct lattices lat = expand_PALS_string(doc.c_str(), nullptr);
+    INFO(joined(lat));
+    REQUIRE(text_of(lat.full_expanded, "early", "length") == "late>length");
+    REQUIRE(text_of(lat.full_expanded, "copy", "length") == "late>length");
+    REQUIRE(text_of(lat.full_expanded, "third", "length") == "2 * early>length");
+    REQUIRE(close(param(lat.full_expanded, "delayed", nullptr, "length"), 6.0));
+    REQUIRE(any_contains(lat, "early.length: 'late>length' is used before it is "
+                              "defined"));
+    REQUIRE(any_contains(lat, "could not evaluate expression for third.length"));
+    free_all(lat);
+}
+
+TEST_CASE("a set whose value is a forward reference is not executed",
+          "[expr][lattices][set][problems]") {
+    const std::string doc =
+        file("    - early: {kind: Drift, length: 1.0}\n"
+             "    - set:\n"
+             "        parameter: early>length\n"
+             "        value: 2 * late>length\n"
+             "    - late: {kind: Drift, length: 2.0}\n",
+             "          - early\n"
+             "          - late\n",
+             "    - sets:\n"
+             "        - late>length: 3 * pb\n"
+             "    - constants: [{pb: 5}]\n");
+    struct lattices lat = expand_PALS_string(doc.c_str(), nullptr);
+    INFO(joined(lat));
+    REQUIRE(lat.problems.count == 2);
+    REQUIRE(any_contains(lat, "set 'early>length': 'late>length' is used before "
+                              "it is defined: 2 * late>length"));
+    REQUIRE(any_contains(lat, "set 'late>length': 'pb' is used before it is "
+                              "defined: 3 * pb"));
+    REQUIRE(close(param(lat.full_expanded, "early", nullptr, "length"), 1.0));
+    REQUIRE(close(param(lat.full_expanded, "late", nullptr, "length"), 2.0));
+    free_all(lat);
+}
+
+TEST_CASE("the parameters of one element have no order",
+          "[expr][lattices]") {
+    // The keys of a map are unordered, so `Kn1` may use the `x_max` below it.
+    // So may what a post_expansion definition uses of `facility`.
+    const std::string doc =
+        file("    - q1:\n"
+             "        kind: Quadrupole\n"
+             "        length: 0.5\n"
+             "        MagneticMultipoleP: {Kn1: 2 * q1>ApertureP.x_max}\n"
+             "        ApertureP: {x_max: 0.02}\n",
+             "          - q1\n",
+             "    - constants: [{pa: 2 * q1>length}]\n");
+    struct lattices lat = expand_PALS_string(doc.c_str(), nullptr);
+    INFO(joined(lat));
+    REQUIRE(lat.problems.count == 0);
+    REQUIRE(close(param(lat.full_expanded, "q1", "MagneticMultipoleP", "Kn1"),
+                  0.04));
+    free_all(lat);
+}

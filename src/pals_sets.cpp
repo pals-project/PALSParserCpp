@@ -151,9 +151,6 @@ struct SetCommand {
     // (its provenance), so the correspondence map leads from the parameter to
     // the expression that set it rather than to the value it replaced.
     size_t value_node = ryml::NONE;
-    double abs_error = 0.0;
-    double rel_error = 0.0;
-    bool has_error = false;
 };
 
 // Give a bare line reference somewhere to hold a parameter, returning the node
@@ -203,17 +200,6 @@ static void execute_set(ryml::Tree& t, const SetCommand& cmd,
                                   (pre ? " defined before it" : ""));
         return;
     }
-    // "the true error is absolute_error + relative_error * |value|" -- but the
-    // standard does not say how that error is distributed, and this library
-    // never invents randomness (random()/random_gauss() are deferred for the
-    // same reason). The deterministic value is written and the error is not.
-    if (cmd.has_error)
-        add_problem(problems,
-                    what +
-                        ": absolute_error/relative_error are not "
-                        "applied -- the standard does not specify "
-                        "the error distribution",
-                    cmd.param, Severity::Warning, Origin::Unspecified);
 
     // A delayed value (s:set) is written as the expression itself, so it is
     // evaluated with the other delayed expressions. It may not use
@@ -349,15 +335,6 @@ static bool read_set_command(const ryml::Tree& t, size_t node, SetCommand& cmd,
     if (cmd.value.empty()) {
         add_problem(problems, "set '" + cmd.param + "': no `value`");
         return false;
-    }
-    double e = 0.0;
-    if (get_num_child(t, node, "absolute_error", e) && e != 0.0) {
-        cmd.abs_error = e;
-        cmd.has_error = true;
-    }
-    if (get_num_child(t, node, "relative_error", e) && e != 0.0) {
-        cmd.rel_error = e;
-        cmd.has_error = true;
     }
     return true;
 }

@@ -96,12 +96,6 @@ The same rule reaches everywhere such an expression can appear: a control
 expression containing one is deferred and so drives nothing, and a `set` whose
 `value` calls one leaves its parameter untouched.
 
-`absolute_error` and `relative_error` follow from the same principle. The
-standard gives the error *magnitude* — `absolute_error + relative_error *
-|value|` — but not its distribution, so this library reads them, writes the
-deterministic value, and reports a problem rather than picking a distribution
-on the author's behalf.
-
 ## How sets are applied
 
 A parameter of a known element that has not been written reads as **zero**, so

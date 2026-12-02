@@ -787,36 +787,6 @@ TEST_CASE("controllers stay authoritative over a post-expansion set",
     free_all(lat);
 }
 
-TEST_CASE("a set with an error term reports that it is not applied",
-          "[expr][lattices][set][problems]") {
-    // The standard gives the error magnitude but not its distribution, and this
-    // library never invents randomness, so the deterministic value is written
-    // and the error is flagged.
-    const std::string doc =
-        facility_file("    - Q1:\n"
-                      "        kind: Quadrupole\n"
-                      "        length: 0.5\n"
-                      "        MagneticMultipoleP:\n"
-                      "          Kn1L: 0.4\n"
-                      "    - set:\n"
-                      "        parameter: Q1>MagneticMultipoleP.Kn1L\n"
-                      "        value: PARAMETER\n"
-                      "        relative_error: 1e-4\n"
-                      "    - main:\n"
-                      "        kind: BeamLine\n"
-                      "        line:\n" +
-                      std::string(BEGIN_ENTRY) + "          - Q1\n",
-                      "main");
-
-    struct lattices lat = expand_PALS_string(doc.c_str(), nullptr);
-    REQUIRE(any_contains(problem_messages(lat),
-                         "absolute_error/relative_error are not applied"));
-    REQUIRE(close(one_param(lat.full_expanded, "Q1", "MagneticMultipoleP", "Kn1L"),
-                  0.4));
-
-    free_all(lat);
-}
-
 TEST_CASE("a set whose target matches nothing is reported",
           "[expr][lattices][set][problems]") {
     const std::string doc =

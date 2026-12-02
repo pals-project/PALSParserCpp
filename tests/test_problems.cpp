@@ -123,9 +123,10 @@ TEST_CASE("a gap in this library is not blamed on the document",
 }
 
 TEST_CASE("a gap in the standard is blamed on neither side", "[problems]") {
-    // The standard gives an error magnitude but not its distribution, so there
-    // is nothing for the author to fix and nothing for this library to
-    // implement. The deterministic value is still written, hence WARNING.
+    // A delayed value is stored as an expression, and the standard gives a
+    // stored expression no way to spell `SELF`, so there is nothing for the
+    // author to fix and nothing for this library to implement. The value is
+    // still written, evaluated once, hence WARNING.
     struct lattices lat = expand_PALS_string(
         facility_file("    - Q1:\n"
                       "        kind: Quadrupole\n"
@@ -134,8 +135,7 @@ TEST_CASE("a gap in the standard is blamed on neither side", "[problems]") {
                       "          Kn1L: 0.4\n"
                       "    - set:\n"
                       "        parameter: Q1>MagneticMultipoleP.Kn1L\n"
-                      "        value: PARAMETER\n"
-                      "        relative_error: 1e-4\n"
+                      "        value: expr(2*SELF>length)\n"
                       "    - main:\n"
                       "        kind: BeamLine\n"
                       "        line:\n" +
@@ -143,7 +143,7 @@ TEST_CASE("a gap in the standard is blamed on neither side", "[problems]") {
             .c_str(),
         nullptr);
 
-    struct problem p = find(lat, "absolute_error/relative_error are not");
+    struct problem p = find(lat, "a delayed value using SELF is evaluated once");
     REQUIRE(p.origin == PROBLEM_UNSPECIFIED);
     REQUIRE(p.severity == PROBLEM_WARNING);
 

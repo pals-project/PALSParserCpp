@@ -189,12 +189,10 @@ defined circularly; a `Girder` defined anywhere but under `PALS: girders`; a
 `Lattice` or `use` under `post_expansion`; and an `adjustments` block that is not
 a list of `optimize` blocks of `vary` and `target` entries.
 
-**Deliberately not computed.** Where the standard fixes a value's magnitude but
-not how to produce it, this library reports rather than guesses: an
-`absolute_error`/`relative_error` on a `set` (the error distribution is
-unspecified, so the deterministic value is written and the error is not), and a
-`Foil` element's downstream species change (the stripping model is undefined,
-so the species is left as the upstream one).
+**Deliberately not computed.** Where the standard does not say how to produce a
+value, this library reports rather than guesses: a `Foil` element's downstream
+species change (the stripping model is undefined, so the species is left as the
+upstream one).
 
 ### Reading the expanded lattice
 

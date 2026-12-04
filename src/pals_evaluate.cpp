@@ -272,6 +272,7 @@ static bool holds_non_expression(const ryml::Tree& t, size_t node) {
 static void substitute_scalar(ryml::Tree& t, size_t node, const EvalContext& ctx,
                               ProblemList& problems,
                               const SubstituteMode& mode) {
+    if (ctx.rejects(node)) return;  // a forward reference, already reported
     bool was_expr = false;
     std::string text = val_str(t, node);
     std::string body = strip_expr_wrapper(text, was_expr);
@@ -373,7 +374,8 @@ static size_t resolve_ele_param_ref(const ryml::Tree& t,
 // once, so one drawing a random number (s:random.seed) gives every reference
 // the same draw, whichever context reaches it first.
 static EvalContext expression_context(const ryml::Tree& t, size_t lat_node,
-                                      ryml::Tree* writable) {
+                                      ryml::Tree* writable,
+                                      const NodeTest& rejected) {
     auto defs = std::make_shared<std::map<std::string, std::string>>();
     auto def_nodes = std::make_shared<std::map<std::string, size_t>>();
     collect_defs(t, t.root_id(), *defs, nullptr, def_nodes.get());
@@ -387,6 +389,7 @@ static EvalContext expression_context(const ryml::Tree& t, size_t lat_node,
     make_ele_map(*emap, t, t.root_id());
 
     EvalContext ctx;
+    ctx.rejected = rejected;
 
     // Resolves a symbol whose value is a species-name string (e.g.
     // `species: "#3He"`), so a particle-data function may take it by name:
@@ -415,7 +418,7 @@ static EvalContext expression_context(const ryml::Tree& t, size_t lat_node,
     const ryml::Tree* tp = &t;
     SpeciesLookup species = ctx.species;
     *resolve = [defs, def_nodes, writable, tp, emap, cache, active, self,
-                species](
+                species, rejected](
                    const std::string& name, double& out) -> bool {
         auto ci = cache->find(name);
         if (ci != cache->end()) {
@@ -428,6 +431,7 @@ static EvalContext expression_context(const ryml::Tree& t, size_t lat_node,
         if (name.find('>') != std::string::npos) {
             size_t vn = resolve_ele_param_ref(*tp, *emap, name);
             if (vn == ryml::NONE) return false;
+            if (rejected && rejected(vn)) return false;
             body = val_str(*tp, vn);
         } else {
             // The definition as it stands now, not as it stood when the
@@ -436,6 +440,7 @@ static EvalContext expression_context(const ryml::Tree& t, size_t lat_node,
             // in it must not be drawn again.
             auto ni = def_nodes->find(name);
             if (ni == def_nodes->end()) return false;
+            if (rejected && rejected(ni->second)) return false;
             body = val_str(*tp, ni->second);
         }
         if (!active->insert(name).second) return false;  // cycle
@@ -462,12 +467,14 @@ static EvalContext expression_context(const ryml::Tree& t, size_t lat_node,
     return ctx;
 }
 
-EvalContext make_expression_context(const ryml::Tree& t, size_t lat_node) {
-    return expression_context(t, lat_node, nullptr);
+EvalContext make_expression_context(const ryml::Tree& t, size_t lat_node,
+                                    const NodeTest& rejected) {
+    return expression_context(t, lat_node, nullptr, rejected);
 }
 
-EvalContext make_expression_context(ryml::Tree& t, size_t lat_node) {
-    return expression_context(t, lat_node, &t);
+EvalContext make_expression_context(ryml::Tree& t, size_t lat_node,
+                                    const NodeTest& rejected) {
+    return expression_context(t, lat_node, &t, rejected);
 }
 
 // Where a definition may stand and what it may be defined with
@@ -628,12 +635,146 @@ void check_definitions(const ryml::Tree& t, ProblemList& problems) {
     }
 }
 
+// Every element defined in the subtree, by name: an entry with a `kind` or an
+// `inherit` of its own. The first definition of a name wins, as in make_ele_map,
+// which an element that only inherits its `kind` does not reach before it has.
+static void collect_elements(const ryml::Tree& t, size_t node,
+                             std::map<std::string, size_t>& out) {
+    size_t c = entry_content(t, node);
+    if (c != ryml::NONE && t.is_map(c) &&
+        (t.has_child(c, ryml::to_csubstr("kind")) ||
+         t.has_child(c, ryml::to_csubstr("inherit"))))
+        out.emplace(key_str(t, c), c);
+    for (size_t k = t.first_child(node); k != ryml::NONE; k = t.next_sibling(k))
+        collect_elements(t, k, out);
+}
+
+// The names an expression uses, in order: what the evaluator would look up.
+// Empty for text that is not an expression, such as a label or prose.
+static std::vector<std::string> names_used(const std::string& body) {
+    std::vector<std::string> names;
+    EvalOutcome r = eval_expression(
+        body,
+        [&](const std::string& name, double& out) {
+            names.push_back(name);
+            out = 1.0;
+            return true;
+        },
+        [&](const std::string& name, std::string& out) {
+            names.push_back(name);
+            out = "electron";
+            return true;
+        });
+    if (!r.ok && !looks_like_expression(body, false)) names.clear();
+    return names;
+}
+
+std::set<size_t> check_forward_references(const ryml::Tree& t,
+                                          const Provenance& prov,
+                                          ProblemList& problems) {
+    std::set<size_t> out;
+
+    std::map<std::string, std::string> defs;
+    std::map<std::string, size_t> def_nodes;
+    collect_defs(t, t.root_id(), defs, nullptr, &def_nodes);
+    std::map<std::string, size_t> elements;
+    collect_elements(t, t.root_id(), elements);
+
+    // Where each node stands in the document, and how deep.
+    std::vector<size_t> place(t.capacity());
+    std::vector<size_t> depth(t.capacity());
+    size_t count = 0;
+    std::function<void(size_t, size_t)> number = [&](size_t n, size_t d) {
+        place[n] = count++;
+        depth[n] = d;
+        for (size_t c = t.first_child(n); c != ryml::NONE; c = t.next_sibling(c))
+            number(c, d + 1);
+    };
+    number(t.root_id(), 0);
+
+    // Whether `target` is defined after `node` in the list that holds both. The
+    // keys of one map have no order, so two parameters of an element are not
+    // before or after each other.
+    auto is_later = [&](size_t target, size_t node) {
+        if (place[target] <= place[node]) return false;
+        size_t a = target, b = node;
+        while (depth[a] > depth[b]) a = t.parent(a);
+        while (depth[b] > depth[a]) b = t.parent(b);
+        while (a != b) {
+            a = t.parent(a);
+            b = t.parent(b);
+        }
+        return t.is_seq(a);
+    };
+
+    // The immediate expression at `node`, reported as the value of `where`.
+    // `local` holds names that are not looked up in the document: a
+    // controller's own variables.
+    auto check = [&](size_t node, const std::string& where,
+                     const std::set<std::string>& local) {
+        if (!t.has_val(node)) return;
+        bool was_expr = false;
+        std::string body = strip_expr_wrapper(val_str(t, node), was_expr);
+        if (was_expr) return;  // its names are matched when it is evaluated
+        std::set<std::string> said;
+        for (const std::string& name : names_used(body)) {
+            if (local.count(name) || !said.insert(name).second) continue;
+            size_t gt = name.find('>');
+            const std::map<std::string, size_t>& in =
+                gt == std::string::npos ? def_nodes : elements;
+            auto it = in.find(name.substr(0, gt));
+            if (it == in.end() || !is_later(it->second, node)) continue;
+            add_problem(problems,
+                        (where.empty() ? "" : where + ": ") + "'" + name +
+                            "' is used before it is defined: " + body,
+                        where);
+            auto p = prov.find(node);
+            if (p != prov.end()) out.insert(p->second);
+        }
+    };
+
+    std::function<void(size_t)> walk = [&](size_t n) {
+        if (is_controller(t, n)) {
+            // The control expressions are delayed; the initial values of the
+            // variables are immediate.
+            size_t vars = t.find_child(n, ryml::to_csubstr("variables"));
+            if (vars == ryml::NONE) return;
+            std::set<std::string> local;
+            for_each_pair(t, vars, [&](size_t kv) { local.insert(key_str(t, kv)); });
+            for_each_pair(t, vars, [&](size_t kv) {
+                check(kv, short_location(t, kv), local);
+            });
+            return;
+        }
+        if (is_set_node(t, n)) {
+            if (key_str(t, n) == "sets") {
+                for_each_pair(t, n, [&](size_t kv) {
+                    check(kv, "set '" + key_str(t, kv) + "'", {});
+                });
+            } else if (t.is_map(n)) {
+                size_t v = t.find_child(n, ryml::to_csubstr("value"));
+                if (v != ryml::NONE)
+                    check(v, "set '" + child_val_str(t, n, "parameter") + "'",
+                          {});
+            }
+            return;
+        }
+        if (t.has_val(n) && !holds_non_expression(t, n))
+            check(n, short_location(t, n), {});
+        for (size_t c = t.first_child(n); c != ryml::NONE; c = t.next_sibling(c))
+            walk(c);
+    };
+    for (const char* list : {"facility", "post_expansion"})
+        for (size_t e : pals_list_entries(t, list)) walk(e);
+    return out;
+}
+
 void evaluate_expressions(ryml::Tree& t, size_t lat_node, Provenance& prov,
-                          ProblemList& problems,
+                          ProblemList& problems, const NodeTest& rejected,
                           std::vector<DelayedValue>* delayed,
                           std::map<size_t, std::vector<size_t>>* drivers,
                           size_t skip) {
-    EvalContext ctx = make_expression_context(t, lat_node);
+    EvalContext ctx = make_expression_context(t, lat_node, rejected);
     evaluate_controllers(t, lat_node, ctx, prov, problems, drivers);
     SubstituteMode mode;
     mode.delayed = delayed;

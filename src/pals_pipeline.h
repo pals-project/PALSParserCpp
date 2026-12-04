@@ -27,6 +27,7 @@
 // the public C API declared in PALSParserCpp.h.
 
 #include <cstddef>
+#include <functional>
 #include <map>
 #include <set>
 #include <string>
@@ -98,9 +99,16 @@ void expand_lattice(ryml::Tree& t, size_t lat_node,
 // What an expression is evaluated against: a resolver for user constants,
 // variables and element-parameter references, and the species-name lookup that
 // lets a particle-data function take a symbol.
+//
+// `rejected`, when set, says which value nodes hold an expression that may not
+// be evaluated because it names something defined later (see
+// check_forward_references). Nothing that reads such a value evaluates either.
+using NodeTest = std::function<bool(size_t)>;
 struct EvalContext {
     SymbolLookup resolve;
     SpeciesLookup species;
+    NodeTest rejected;
+    bool rejects(size_t node) const { return rejected && rejected(node); }
 };
 
 // Build the evaluation context for `t`. Once the lattice `lat_node` is expanded
@@ -115,9 +123,11 @@ struct EvalContext {
 // once however many contexts reach it: a random() in one gives every reference
 // the same value. The const overload only reads.
 EvalContext make_expression_context(const ryml::Tree& t,
-                                    size_t lat_node = ryml::NONE);
+                                    size_t lat_node = ryml::NONE,
+                                    const NodeTest& rejected = NodeTest());
 EvalContext make_expression_context(ryml::Tree& t,
-                                    size_t lat_node = ryml::NONE);
+                                    size_t lat_node = ryml::NONE,
+                                    const NodeTest& rejected = NodeTest());
 
 // A delayed (`expr(...)`) value substitute_values replaced with a number: the
 // node, its key, the text it held, and the number written over it. Kept so the
@@ -178,12 +188,22 @@ std::vector<std::string> expression_identifiers(const std::string& s);
 // given the same value each time, and that no definition depends on itself.
 void check_definitions(const ryml::Tree& t, ProblemList& problems);
 
+// Report each immediate expression of the `facility` and `post_expansion` lists
+// that names a constant, variable or element parameter defined later in the
+// list (s:expressions): a forward reference is an error. Returns the `combined`
+// nodes (through `prov`) of the values holding one. They are to be left as
+// text, wherever expansion copies them. Call it before the lists are walked.
+std::set<size_t> check_forward_references(const ryml::Tree& t,
+                                          const Provenance& prov,
+                                          ProblemList& problems);
+
 // Evaluate all expressions in the (already expanded) tree in place, and apply
 // the controllers to `lat_node`. `delayed`, when given, receives the delayed
 // values replaced; `drivers`, the controllers driving each parameter. `skip`,
 // when given, is a subtree whose values are left for later.
 void evaluate_expressions(
     ryml::Tree& t, size_t lat_node, Provenance& prov, ProblemList& problems,
+    const NodeTest& rejected,
     std::vector<DelayedValue>* delayed = nullptr,
     std::map<size_t, std::vector<size_t>>* drivers = nullptr,
     size_t skip = ryml::NONE);
@@ -230,7 +250,8 @@ struct SetTarget {
 // definition's inherits and immediate expressions as it is reached and running
 // each `set` against the definitions before it and the girders.
 void run_facility_list(ryml::Tree& t, const std::vector<size_t>& entries,
-                       Provenance& prov, ProblemList& problems);
+                       Provenance& prov, ProblemList& problems,
+                       const NodeTest& rejected);
 
 // Walk the `post_expansion` list in order: each definition's immediate
 // expressions are evaluated as it is reached, each `random_seed` resets the
@@ -240,6 +261,7 @@ void run_facility_list(ryml::Tree& t, const std::vector<size_t>& entries,
 void run_post_expansion_sets(ryml::Tree& t, size_t lat_node,
                              const std::vector<size_t>& entries,
                              Provenance& prov, ProblemList& problems,
+                             const NodeTest& rejected,
                              std::vector<SetTarget>* written = nullptr);
 
 // ------------------------------------------------------------

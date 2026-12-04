@@ -127,6 +127,7 @@ static bool read_set_operand(const ryml::Tree& t, size_t ele,
         return false;
     }
     if (node != ryml::NONE && t.has_val(node)) {
+        if (ctx.rejects(node)) return false;
         bool was_expr = false;
         std::string body = strip_expr_wrapper(val_str(t, node), was_expr);
         EvalOutcome r = eval_expression(body, ctx.resolve, ctx.species);
@@ -187,6 +188,7 @@ static void execute_set(ryml::Tree& t, const SetCommand& cmd,
                         const EvalContext& ctx, Provenance& prov,
                         ProblemList& problems,
                         std::vector<SetTarget>* written = nullptr) {
+    if (ctx.rejects(cmd.value_node)) return;  // already reported
     std::string what = "set '" + cmd.param + "'";
 
     if (!matches.valid) {
@@ -487,11 +489,12 @@ static bool run_random_seed(const ryml::Tree& t, size_t entry,
 // cannot evaluate yet -- it may need a parameter expansion computes -- is left
 // too, and evaluated (or reported) after expansion.
 void run_facility_list(ryml::Tree& t, const std::vector<size_t>& entries,
-                       Provenance& prov, ProblemList& problems) {
+                       Provenance& prov, ProblemList& problems,
+                       const NodeTest& rejected) {
     std::map<std::string, size_t> everything;
     make_ele_map(everything, t, t.root_id());
 
-    EvalContext ctx = make_expression_context(t);
+    EvalContext ctx = make_expression_context(t, ryml::NONE, rejected);
     SubstituteMode immediate;
     immediate.immediate_only = true;
 
@@ -537,7 +540,7 @@ void run_facility_list(ryml::Tree& t, const std::vector<size_t>& entries,
                         ctx, prov, problems);
             // A fresh context after each set: it wrote to the tree the next
             // expression reads, so a memoized value from before it is stale.
-            ctx = make_expression_context(t);
+            ctx = make_expression_context(t, ryml::NONE, rejected);
         }
     }
     settle_girders();
@@ -550,6 +553,7 @@ void run_facility_list(ryml::Tree& t, const std::vector<size_t>& entries,
 void run_post_expansion_sets(ryml::Tree& t, size_t lat_node,
                              const std::vector<size_t>& entries,
                              Provenance& prov, ProblemList& problems,
+                             const NodeTest& rejected,
                              std::vector<SetTarget>* written) {
     if (lat_node == ryml::NONE) return;
     // The girders stand outside the lattice but are as much a part of the
@@ -565,7 +569,7 @@ void run_post_expansion_sets(ryml::Tree& t, size_t lat_node,
             // A definition: evaluated here, so a random() in it draws after
             // the `random_seed` before it. What does not evaluate yet is left
             // to the evaluation after the list, which reports it.
-            substitute_values(t, e, make_expression_context(t, lat_node),
+            substitute_values(t, e, make_expression_context(t, lat_node, rejected),
                               problems, immediate);
             continue;
         }
@@ -574,7 +578,7 @@ void run_post_expansion_sets(ryml::Tree& t, size_t lat_node,
                         match_element_parameters(t, lat_node, cmd.param,
                                                  girders),
                         false,
-                        make_expression_context(t, lat_node), prov, problems,
+                        make_expression_context(t, lat_node, rejected), prov, problems,
                         written);
         }
     }

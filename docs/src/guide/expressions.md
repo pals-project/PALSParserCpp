@@ -77,9 +77,26 @@ or free-form prose that could otherwise collide with a constant or parse as
 arithmetic — `kind`, `use` and `inherit`, the fork targets, and the `authors`,
 `notes` and `reminders` prose among them.
 
-Constants and variables are resolved in dependency order, so a value may
-reference one written later in the file as readily as one written earlier. A
-reference that cannot be resolved, or a genuine cycle, leaves the value as text
+A constant, variable or element parameter that an immediate expression names
+must be defined earlier in the list. A forward reference is an error, even when
+what it names is defined with a delayed expression:
+
+```yaml
+- variables:
+    - var_a: 2 * var_b              # Error: var_b is defined later
+    - var_b: 0.3
+- early: {kind: Drift, length: late>length}        # Error: so is late
+- follows: {kind: Drift, length: expr(late>length)}  # Fine: delayed
+- late: {kind: Drift, length: 2.0}
+```
+
+The value is reported and left as text, and what uses it is left as text too. A
+`set` whose value holds a forward reference is not executed. The order is that
+of the lists: the items of `facility`, `post_expansion`, `constants`,
+`variables` or a `line`. The keys of one map have no order, so a parameter may
+use another parameter of the same element wherever it is written.
+
+A reference that cannot be resolved, or a cycle, also leaves the value as text
 and is reported. Nothing in `facility` may use a constant, variable or
 controller defined in `post_expansion`.
 
@@ -106,10 +123,6 @@ often, therefore follows from when it is evaluated:
   made from that definition are copies and share the number.
 - A constant or variable with an immediate value is drawn once, and every
   reference to it gets that number.
-- A reference to another element's parameter that has not been evaluated yet
-  (`length: q2>length`, where `q2` is defined further down and has a random
-  `length`) evaluates that parameter's expression itself, so it draws a number
-  of its own. Define `q2` first to share the number.
 - A delayed expression, `expr(... random() ...)`, draws again each time it is
   evaluated, separately for each element that holds it. So does a control
   expression; the `value` beside it is the last draw, the one that drives the

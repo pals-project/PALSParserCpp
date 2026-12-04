@@ -260,11 +260,12 @@ static void run_post_expansion(ParsedData& work, size_t lat_node,
                                const std::vector<DelayedValue>& delayed,
                                AuthoredParams& authored,
                                GirderSupport& girders,
+                               const NodeTest& rejected,
                                ProblemList& problems) {
     ryml::Tree& t = work.tree;
     std::vector<SetTarget> set_writes;
     run_post_expansion_sets(t, lat_node, post, work.provenance, problems,
-                            &set_writes);
+                            rejected, &set_writes);
     std::set<size_t> set_nodes;
     for (const SetTarget& w : set_writes) {
         size_t n = resolve_param_path(t, w.ele, w.path);
@@ -275,8 +276,8 @@ static void run_post_expansion(ParsedData& work, size_t lat_node,
     // of the authored inputs; join them to it before the second bookkeeper pass
     // derives their families again.
     add_set_targets(t, lat_node, set_writes, authored);
-    evaluate_expressions(t, lat_node, work.provenance, problems, nullptr,
-                         &work.drivers);
+    evaluate_expressions(t, lat_node, work.provenance, problems, rejected,
+                         nullptr, &work.drivers);
     refresh_changed_delayed(t, back, work.provenance);
     run_element_bookkeeper(t, lat_node, girders, problems);
 }
@@ -286,7 +287,8 @@ static void run_post_expansion(ParsedData& work, size_t lat_node,
 static void build_lattice(ParsedData& work, size_t lat_node,
                           std::map<std::string, size_t>& emap,
                           const std::vector<size_t>& post,
-                          AuthoredParams& authored, ProblemList& problems) {
+                          AuthoredParams& authored, const NodeTest& rejected,
+                          ProblemList& problems) {
     ryml::Tree& t = work.tree;
     expand_lattice(t, lat_node, emap, work.provenance, problems);
 
@@ -304,8 +306,8 @@ static void build_lattice(ParsedData& work, size_t lat_node,
                            ? ryml::NONE
                            : t.find_child(pals, ryml::to_csubstr("post_expansion"));
     std::vector<DelayedValue> delayed;
-    evaluate_expressions(t, lat_node, work.provenance, problems, &delayed,
-                         &work.drivers, post_node);
+    evaluate_expressions(t, lat_node, work.provenance, problems, rejected,
+                         &delayed, &work.drivers, post_node);
 
     // The last point at which the lattice holds the author's inputs and nothing
     // else. Record their paths now; everything the finished lattice carries
@@ -327,7 +329,7 @@ static void build_lattice(ParsedData& work, size_t lat_node,
 
     if (!post.empty())
         run_post_expansion(work, lat_node, post, delayed, authored, girders,
-                           problems);
+                           rejected, problems);
 
     // Last, so the line indices it records are the finished ones -- the
     // bookkeeper caps every branch with a `branch_end` element.
@@ -408,9 +410,19 @@ static void make_expanded_and_adjunct(ParsedData* comb,
     // chose, put at the head of `facility`, repeats the run.
     clear_seed_log();
     check_definitions(t, problems);
+    // A value holding a forward reference stays as text. Expansion copies it
+    // like any other, so it is known by the `combined` node it came from.
+    const std::set<size_t> forward =
+        check_forward_references(t, work.provenance, problems);
+    NodeTest rejected;
+    if (!forward.empty())
+        rejected = [&](size_t n) {
+            auto p = work.provenance.find(n);
+            return p != work.provenance.end() && forward.count(p->second) != 0;
+        };
     seed_random(0);
     run_facility_list(t, pals_list_entries(t, "facility"), work.provenance,
-                      problems);
+                      problems, rejected);
     const std::vector<size_t> post = pals_list_entries(t, "post_expansion");
 
     std::map<std::string, size_t> emap;
@@ -434,7 +446,7 @@ static void make_expanded_and_adjunct(ParsedData* comb,
                                   ? "no lattice found to expand"
                                   : "lattice '" + name_str + "' not found");
     } else {
-        build_lattice(work, lat_node, emap, post, authored, problems);
+        build_lattice(work, lat_node, emap, post, authored, rejected, problems);
 
         size_t wrapper = t.parent(lat_node);
         skip = (wrapper != ryml::NONE && !t.is_root(wrapper) &&

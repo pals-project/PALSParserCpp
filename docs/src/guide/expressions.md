@@ -83,18 +83,68 @@ reference that cannot be resolved, or a genuine cycle, leaves the value as text
 and is reported. Nothing in `facility` may use a constant, variable or
 controller defined in `post_expansion`.
 
-### Randomness is deferred, never invented
+### Random numbers
 
-An expression that calls `random()` or `random_gauss()` is left as text, so that
-expanding the same lattice twice gives byte-identical output:
+`random()`, `random_gauss()` and `random_gauss(sig_cut)` are evaluated like any
+other function, and each evaluation draws a new number: uniform on [0, 1), or
+Gaussian with zero mean and unit sigma, drawn again until it lies within
+`sig_cut` sigmas when a cutoff is given. What an expression draws, and how
+often, therefore follows from when it is evaluated:
+
+- A `post_expansion` set draws once for each element it matches, so each copy
+  of `q1` gets its own error:
+
+  ```yaml
+  post_expansion:
+    - set:
+        parameter: q1>MagneticMultipoleP.Kn1L
+        value: PARAMETER * (1 + 1e-4*random_gauss())
+  ```
+
+- A `facility` set draws once for each definition it writes, and an immediate
+  expression in a definition once when the definition is reached. The elements
+  made from that definition are copies and share the number.
+- A constant or variable with an immediate value is drawn once, and every
+  reference to it gets that number.
+- A reference to another element's parameter that has not been evaluated yet
+  (`length: q2>length`, where `q2` is defined further down and has a random
+  `length`) evaluates that parameter's expression itself, so it draws a number
+  of its own. Define `q2` first to share the number.
+- A delayed expression, `expr(... random() ...)`, draws again each time it is
+  evaluated, separately for each element that holds it. So does a control
+  expression; the `value` beside it is the last draw, the one that drives the
+  parameters of an ABSOLUTE controller.
+
+By default the sequence starts from a seed the system chooses, so expanding the
+same lattice twice gives two different samples. To make the results
+reproducible, give a `random_seed`, in `facility`, in `post_expansion` or in
+both, any number of times:
 
 ```yaml
-Kn2: 0.01 + 0.003*random_gauss()   # kept verbatim
+facility:
+  - random_seed: 1234
 ```
 
-The same rule reaches everywhere such an expression can appear: a control
-expression containing one is deferred and so drives nothing, and a `set` whose
-`value` calls one leaves its parameter untouched.
+Each `random_seed` resets the sequence where it stands in the list. Its value is
+an integer; zero asks for a seed chosen by the system. A seed does not carry over
+into the next expansion. The same seed gives the same numbers from this library,
+but not necessarily from another parser.
+
+The seeds the system chose are recorded, so that a run can be repeated after the
+fact. If any number was drawn under such a seed, the `PALS` node of `adjunct`
+gets a `random_seeds` list:
+
+```yaml
+random_seeds:
+  - seed: 9529710853161963399   # the seed the expansion started with
+    at: start
+  - seed: 4417093326587101236   # chosen by a `random_seed: 0`
+    at: post_expansion
+    statement: 1                # the second random_seed of the list (from 0)
+```
+
+Putting the `start` seed in a `random_seed` at the head of `facility`, or any
+other in place of the zero in the statement it names, repeats the draws.
 
 ## How sets are applied
 
@@ -179,12 +229,12 @@ Which list a set sits in decides what it writes:
 ## The order of the passes
 
 ```text
-facility list, in order: inherits, immediate expressions, sets
+facility list, in order: inherits, immediate expressions, sets, random seeds
   → branch and fork expansion
   → expression evaluation (the rest, delayed ones included)
   → ABSOLUTE controllers
   → element bookkeeper
-  → post_expansion sets
+  → post_expansion list, in order: immediate expressions, sets, random seeds
   → delayed expressions evaluated again
   → ABSOLUTE controllers again
   → element bookkeeper again
@@ -214,5 +264,5 @@ This evaluates a *standalone* string, so user-defined constants and variables
 are **not** in scope — use `parse_and_expand_PALS` for whole-lattice evaluation,
 whose expanded trees already have every expression resolved. `ok` is set to
 `false` on a parse error, an unknown identifier or species, an unquoted species
-name, a `random()`/`random_gauss()` expression (intentionally deferred), or a
-non-finite result.
+name, or a non-finite result. `random()` and `random_gauss()` draw from the
+calling thread's sequence, as the last expansion on that thread left it.

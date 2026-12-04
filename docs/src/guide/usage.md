@@ -166,6 +166,9 @@ malformed, names no element parameter, or matches nothing (for a
 evaluated; and a value that reads a parameter whose value is still to be
 derived during expansion.
 
+**Random numbers.** A `random_seed` that is not an integer, which leaves the
+sequence as it was.
+
 **Placement.** A `CoordinateSetP` whose origin element matches no element, or
 more than one, or one whose placement is not known first; two `Fiducial`s fixing
 the same stretch of a branch; an element supported by two `Girder`s; a `Girder`

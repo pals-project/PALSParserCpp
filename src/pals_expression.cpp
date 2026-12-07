@@ -484,6 +484,12 @@ std::uint64_t seed_random(std::uint64_t seed, const std::string& list,
   return seed;
 }
 
+bool is_species_name(const std::string& name) {
+  if (name.empty() || name.find_first_of("\"'") != std::string::npos)
+    return false;
+  return eval_expression("mass_of(\"" + name + "\")", {}).ok;
+}
+
 void clear_seed_log() { mutable_seed_log().clear(); }
 
 const std::vector<SeedRecord>& seed_log() { return mutable_seed_log(); }

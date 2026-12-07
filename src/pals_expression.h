@@ -118,6 +118,16 @@ EvalOutcome eval_expression(const std::string& text, const SymbolLookup& lookup,
                             const SpeciesLookup& species = {});
 
 /**
+ * @brief Whether `name` is a species name the particle-data functions know,
+ * such as `electron`, `#3He` or `#12C+6`.
+ * @ingroup expr
+ *
+ * The rules are those of a quoted `mass_of(...)` argument, the leading-`#` rule
+ * for a mass number included.
+ */
+bool is_species_name(const std::string& name);
+
+/**
  * @brief Resolves a built-in PALS constant by name.
  * @ingroup expr
  *

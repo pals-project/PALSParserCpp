@@ -587,3 +587,64 @@ TEST_CASE("a controller says why an expression failed", "[expr][controllers]") {
     delete_tree(lat.full_expanded);
     delete_tree(lat.adjunct);
 }
+
+TEST_CASE("a positive-ion species name is not taken for arithmetic",
+          "[expr][lattices]") {
+    // Issue 124: the `+` of a charge state such as `#12C+6` made the value look
+    // like an expression, so it was reported as one that could not be
+    // evaluated, although bookkeeping used it as the species it is.
+    auto problems_of = [](const std::string& species_ref,
+                          const std::string& constants) {
+        std::string doc =
+            "PALS:\n"
+            "  facility:\n" + constants +
+            "    - main:\n"
+            "        kind: BeamLine\n"
+            "        line:\n"
+            "          - begin:\n"
+            "              kind: BeginningEle\n"
+            "              ReferenceP: {species_ref: " + species_ref +
+            ", pc_ref: 1e9}\n"
+            "          - d: {kind: Drift, length: 1}\n"
+            "    - ring: {kind: Lattice, branches: [main]}\n"
+            "    - use: ring\n";
+        struct lattices lat = expand_PALS_string(doc.c_str(), nullptr);
+        REQUIRE(lat.full_expanded != nullptr);
+        std::vector<std::string> out;
+        for (size_t i = 0; i < lat.problems.count; ++i)
+            out.push_back(lat.problems.items[i].message);
+        YAMLNodeId refp = find_by_key(lat.full_expanded, "ReferenceP");
+        REQUIRE(refp != YAML_NULL_ID);
+        REQUIRE(val_eq(lat.full_expanded,
+                       get_child_by_key(lat.full_expanded, refp, "species_ref"),
+                       "#12C+6"));
+        REQUIRE(get_child_by_key(lat.full_expanded, refp, "E_tot_ref") !=
+                YAML_NULL_ID);
+        free_lattice_problems(lat.problems);
+        delete_tree(lat.original);
+        delete_tree(lat.combined);
+        delete_tree(lat.expanded);
+        delete_tree(lat.full_expanded);
+        delete_tree(lat.adjunct);
+        return out;
+    };
+
+    SECTION("written as a literal") {
+        std::vector<std::string> ps = problems_of("\"#12C+6\"", "");
+        INFO((ps.empty() ? std::string() : ps.front()));
+        REQUIRE(ps.empty());
+    }
+    SECTION("held by a species-valued constant") {
+        std::vector<std::string> ps = problems_of(
+            "ion", "    - constants:\n        - ion: \"#12C+6\"\n");
+        INFO((ps.empty() ? std::string() : ps.front()));
+        REQUIRE(ps.empty());
+    }
+}
+
+TEST_CASE("a sum that is not a species name is still reported",
+          "[expr][lattices]") {
+    // The species check must not swallow a broken expression.
+    std::vector<std::string> ps = problems_for_value("no_such_a + no_such_b");
+    REQUIRE(any_has(ps, "could not evaluate expression"));
+}

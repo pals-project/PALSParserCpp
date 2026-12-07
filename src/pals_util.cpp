@@ -18,6 +18,12 @@ std::string child_val_str(const ryml::Tree& t, size_t parent, const char* key) {
     return std::string(t.val(id).str, t.val(id).len);
 }
 
+size_t find_pals_node(const ryml::Tree& t) {
+    if (t.empty() || !t.is_map(t.root_id())) return ryml::NONE;
+    size_t pals = t.find_child(t.root_id(), ryml::to_csubstr("PALS"));
+    return (pals != ryml::NONE && t.is_map(pals)) ? pals : ryml::NONE;
+}
+
 std::vector<std::string> split_dots(const std::string& s) {
     std::vector<std::string> out;
     std::string cur;

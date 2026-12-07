@@ -542,8 +542,8 @@ static void check_definition_form(const ryml::Tree& t, size_t node,
 // defines (s:lattice.expand): its constants, variables and controllers.
 static void check_facility_references(const ryml::Tree& t,
                                       ProblemList& problems) {
-    size_t pals = t.find_child(t.root_id(), ryml::to_csubstr("PALS"));
-    if (pals == ryml::NONE) return;
+    size_t pals = find_pals_node(t);
+    if (pals == ryml::NONE || !t.is_map(pals)) return;
     size_t post = t.find_child(pals, ryml::to_csubstr("post_expansion"));
     size_t fac = t.find_child(pals, ryml::to_csubstr("facility"));
     if (post == ryml::NONE || fac == ryml::NONE) return;

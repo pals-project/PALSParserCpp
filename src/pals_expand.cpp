@@ -301,7 +301,7 @@ static void build_lattice(ParsedData& work, size_t lat_node,
     // simply has no provenance, like ReferenceP/FloorP.
     // The `post_expansion` list is left alone: its definitions are evaluated
     // as its walk reaches them, after any `random_seed` before them.
-    size_t pals = t.find_child(t.root_id(), ryml::to_csubstr("PALS"));
+    size_t pals = find_pals_node(t);
     size_t post_node = pals == ryml::NONE
                            ? ryml::NONE
                            : t.find_child(pals, ryml::to_csubstr("post_expansion"));
@@ -346,7 +346,7 @@ static void record_chosen_seeds(ryml::Tree& t) {
     for (const SeedRecord& r : seed_log())
         if (r.chosen && r.draws > 0) used.push_back(r);
     if (used.empty()) return;
-    size_t pals = t.find_child(t.root_id(), ryml::to_csubstr("PALS"));
+    size_t pals = find_pals_node(t);
     if (pals == ryml::NONE || !t.is_map(pals)) return;
     size_t list = t.append_child(pals);
     t.to_seq(list, t.to_arena(ryml::to_csubstr("random_seeds")));

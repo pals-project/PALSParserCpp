@@ -418,7 +418,7 @@ void collect_label_keys(const ryml::Tree& t, size_t parent, const char* key,
 Extensions collect_extensions(const ryml::Tree& t) {
     Extensions ext;
     // `extension_labels` must be a child of the `PALS` root node.
-    size_t pals = t.find_child(t.root_id(), ryml::to_csubstr("PALS"));
+    size_t pals = find_pals_node(t);
     if (pals == ryml::NONE || !t.is_map(pals)) return ext;
     size_t labels = t.find_child(pals, ryml::to_csubstr("extension_labels"));
     if (labels == ryml::NONE || !t.is_map(labels)) return ext;
@@ -948,7 +948,7 @@ void check_post_expansion(const ryml::Tree& t, size_t pals,
 // (top-level.md, s:palsroot), so only this node's own keys are checked.
 void check_pals_root(const ryml::Tree& t, const Extensions& ext,
                      pals::ProblemList& problems) {
-    size_t pals = t.find_child(t.root_id(), ryml::to_csubstr("PALS"));
+    size_t pals = find_pals_node(t);
     if (pals == ryml::NONE || !t.is_map(pals)) return;
     for (size_t c = t.first_child(pals); c != ryml::NONE;
          c = t.next_sibling(c)) {

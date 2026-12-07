@@ -176,3 +176,27 @@ TEST_CASE("every problem carries readable strings, never null", "[problems]") {
 
     free_all(lat);
 }
+
+TEST_CASE("a document whose root or PALS node is not a map is a problem, "
+          "not a crash",
+          "[problems]") {
+    // Looking a key up in a node that is not a map trips a rapidyaml assertion
+    // in a debug build (and is undefined in a release one), so each of these
+    // must be turned away before any lookup, and reported as having nothing to
+    // expand.
+    const char* docs[] = {
+        "- line:\n    - first: 1\n",  // root is a list
+        "just a scalar\n",           // root is a scalar
+        "PALS: 3\n",                 // PALS is a scalar
+        "PALS:\n  - facility\n",     // PALS is a list
+    };
+    for (const char* doc : docs) {
+        INFO("document:\n" << doc);
+        struct lattices lat = expand_PALS_string(doc, nullptr);
+        REQUIRE(lat.original != nullptr);
+        REQUIRE(lat.combined != nullptr);
+        struct problem p = find(lat, "no lattice found to expand");
+        CHECK(p.severity == PROBLEM_ERROR);
+        free_all(lat);
+    }
+}

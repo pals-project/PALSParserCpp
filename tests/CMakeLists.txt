@@ -52,3 +52,33 @@ target_compile_features(tests PRIVATE cxx_std_17)
 add_executable(validate_standard_examples validate_standard_examples.cpp)
 target_link_libraries(validate_standard_examples PRIVATE PALSParserCpp)
 target_compile_features(validate_standard_examples PRIVATE cxx_std_17)
+
+# The print_lattices example, run on test lattices, so that the example itself
+# keeps working. Paths are absolute, so the run does not depend on the working
+# directory. Each run must print all five trees, none of them missing, and
+# exit with status 0. (Some of these lattices are not complete, so expansion
+# reports problems on them; that is the input, not the example, and is not
+# checked here.) The output is checked by one test and the exit status by
+# another, because a PASS_REGULAR_EXPRESSION test ignores the exit status.
+if(TARGET print_lattices)
+  set(PRINT_LATTICES_ALL_FIVE
+    "Printing original lattice =+\n[^(].*Printing combined lattice =+\n[^(].*Printing expanded lattice =+\n[^(].*Printing full expanded lattice =+\n[^(].*Printing adjunct =+\n[^(]")
+  foreach(lattice ex.pals.yaml include.pals.yaml load_expand/joiner.pals.yaml)
+    string(MAKE_C_IDENTIFIER "${lattice}" test_suffix)
+    add_test(NAME print_lattices_${test_suffix}
+             COMMAND print_lattices "${CMAKE_CURRENT_SOURCE_DIR}/lattices/${lattice}")
+    set_tests_properties(print_lattices_${test_suffix} PROPERTIES
+      PASS_REGULAR_EXPRESSION "${PRINT_LATTICES_ALL_FIVE}")
+    add_test(NAME print_lattices_${test_suffix}_exit_status
+             COMMAND print_lattices "${CMAKE_CURRENT_SOURCE_DIR}/lattices/${lattice}")
+  endforeach()
+
+  # A file that cannot be read: reported, not a crash, and a non-zero exit.
+  add_test(NAME print_lattices_missing_file
+           COMMAND print_lattices "${CMAKE_CURRENT_SOURCE_DIR}/lattices/no_such_file.pals.yaml")
+  set_tests_properties(print_lattices_missing_file PROPERTIES WILL_FAIL TRUE)
+  add_test(NAME print_lattices_missing_file_reported
+           COMMAND print_lattices "${CMAKE_CURRENT_SOURCE_DIR}/lattices/no_such_file.pals.yaml")
+  set_tests_properties(print_lattices_missing_file_reported PROPERTIES
+    PASS_REGULAR_EXPRESSION "Error: could not .*Printing adjunct =+\n\\(none\\)")
+endif()

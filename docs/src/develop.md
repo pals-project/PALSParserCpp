@@ -113,9 +113,10 @@ names one; it resolves against the test sources' own location, so the current
 directory never matters. The two tests that exercise `write_file` write under the
 system temp directory, through `out_path`.
 
-Nothing about the tests depends on where they are started from. (The examples are
-a different story: `example_rw` and `print_lattices` reach their lattices through
-`../lattice_files/`, so they still have to be run from `build/`.)
+Nothing about the tests depends on where they are started from. (`example_rw` is a
+different story: it reaches its lattice through `../lattice_files/`, so it still
+has to be run from `build/`. `print_lattices` takes a path, and ctest runs it on
+lattices under `tests/lattices/` by absolute path.)
 
 ### The standard's example lattices
 

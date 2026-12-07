@@ -311,6 +311,9 @@ static void substitute_scalar(ryml::Tree& t, size_t node, const EvalContext& ctx
         // YAML's comment rule on re-emit.
         t.set_val(node, t.to_arena(ryml::to_csubstr(sp)));
         t.set_val_style(node, ryml::VAL_DQUO);
+    } else if (!was_expr && is_species_name(body)) {
+        // A species name, not arithmetic, even when it carries a charge such
+        // as `#12C+6` whose `+` looks like an operator.
     } else if (looks_like_expression(body, was_expr)) {
         std::string loc = short_location(t, node);
         std::string msg = "could not evaluate expression";

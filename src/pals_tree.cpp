@@ -326,7 +326,7 @@ void make_ele_map(std::map<std::string, size_t>& emap, const ryml::Tree& t,
 }
 
 size_t find_pals_list(const ryml::Tree& t, const char* key) {
-    size_t pals = t.find_child(t.root_id(), ryml::to_csubstr("PALS"));
+    size_t pals = find_pals_node(t);
     if (pals == ryml::NONE) return ryml::NONE;
     size_t l = t.find_child(pals, ryml::to_csubstr(key));
     return (l != ryml::NONE && t.is_seq(l)) ? l : ryml::NONE;
@@ -379,7 +379,7 @@ size_t line_entry_element(const ryml::Tree& t, size_t entry) {
 
 std::vector<size_t> girder_defs(const ryml::Tree& t) {
     std::vector<size_t> out;
-    size_t pals = t.find_child(t.root_id(), ryml::to_csubstr("PALS"));
+    size_t pals = find_pals_node(t);
     if (pals == ryml::NONE || !t.is_map(pals)) return out;
     size_t g = t.find_child(pals, ryml::to_csubstr("girders"));
     if (g == ryml::NONE || !t.is_map(g)) return out;

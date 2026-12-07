@@ -60,7 +60,9 @@ the console, and write it back to a file. It reads `ex.pals.yaml` and writes
 ### Expanding a lattice
 
 `examples/print_lattices.cpp` expands a lattice and prints the five trees. Its
-first argument is the name of a file in `lattice_files/`. The optional
+first argument is the path to a lattice file; a name with nothing at that path
+is looked for in `../lattice_files/`, so `ex.pals.yaml` works from `build/`.
+Problems found while expanding are printed to standard error. The optional
 `-lat <name>` chooses the lattice to expand; without it, PALS chooses as
 described above. The trees are:
 

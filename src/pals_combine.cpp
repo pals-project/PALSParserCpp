@@ -427,7 +427,9 @@ static void resolve_loads(ryml::Tree& t, size_t pals, ParsedData* orig,
         deep_copy_tracked(t, stage, ot, src_root, prov);
         make_combined_splice(t, stage, orig, sub, prov);
 
-        size_t sub_pals = t.find_child(stage, ryml::to_csubstr("PALS"));
+        size_t sub_pals = t.is_map(stage)
+                              ? t.find_child(stage, ryml::to_csubstr("PALS"))
+                              : ryml::NONE;
         if (sub_pals == ryml::NONE) {
             add_problem(problems,
                         "load: '" + sub + "' has no PALS node to load");
@@ -483,7 +485,7 @@ YAMLTreeHandle make_combined_from_original(ParsedData* orig,
 
     // Loads combine whole files, so they run once each file is itself complete.
     std::set<std::string> active{filename};
-    resolve_loads(t, t.find_child(t.root_id(), ryml::to_csubstr("PALS")), orig,
+    resolve_loads(t, find_pals_node(t), orig,
                   filename, data->provenance, active, problems);
     return data;
 }

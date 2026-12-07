@@ -15,6 +15,12 @@
 // Get the string value of a keyed child of `parent`; "" if not found.
 std::string child_val_str(const ryml::Tree& t, size_t parent, const char* key);
 
+// The `PALS` map at the root of a document, or ryml::NONE when there is none --
+// also when the root or `PALS` itself is not a map (a document that is a bare
+// list, say), where asking either for a key would trip rapidyaml's is_map
+// assertion.
+size_t find_pals_node(const ryml::Tree& t);
+
 // Split a dotted parameter path ("a.b.c") into its components.
 std::vector<std::string> split_dots(const std::string& s);
 

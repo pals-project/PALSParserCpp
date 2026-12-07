@@ -980,7 +980,9 @@ YAML_API char* node_to_string(YAMLTreeHandle tree, YAMLNodeId node);
  *
  * @param tree Handle to the tree.
  * @return Heap-allocated null-terminated YAML string. The caller must free it
- *         with yaml_free_string().
+ *         with yaml_free_string(). NULL if @p tree is NULL -- as every handle
+ *         of a parse_and_expand_PALS() result is when the file could not be
+ *         read or parsed -- so check before printing it.
  */
 YAML_API char* tree_to_string(YAMLTreeHandle tree);
 

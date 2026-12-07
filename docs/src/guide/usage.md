@@ -270,9 +270,11 @@ The `examples/` directory contains runnable programs:
   ./print_lattices ex.pals.yaml -lat lat2
   ```
 
-  The file name is resolved under `../lattice_files/`, so run it from a
-  directory that sits beside `lattice_files/` — `build/`, say — and put the
-  lattice in `lattice_files/`.
+  The file is a path to the lattice. If nothing is there, it is looked for
+  under `../lattice_files/`, so from `build/` the lattices in `lattice_files/`
+  can be named alone. Problems found while expanding are printed to standard
+  error, and a tree that could not be built prints as `(none)`; the exit status
+  is non-zero when the file could not be read or parsed.
 
 ## Extensions
 

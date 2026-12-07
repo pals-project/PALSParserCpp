@@ -2,8 +2,8 @@
 
 // When things are evaluated and copied during lattice expansion
 // (lattice-construction.md, s:lattice.expand): immediate expressions at their
-// place in the `facility` list, `expr(...)` delayed ones after
-// `post_expansion`; inheritance at definition time, and line items that only
+// place in the `facility` list, `expr(...)` deferred ones lazily when needed
+// and again after `post_expansion`; inheritance at definition time, and line items that only
 // use an element at branch expansion (lattice-elements.md, beamlines.md). Also the rules on where constants and
 // variables live and what they may be defined with
 // (parameter-values-and-controllers.md, s:constants, s:expressions, s:set).
@@ -655,5 +655,168 @@ TEST_CASE("the parameters of one element have no order",
     REQUIRE(lat.problems.count == 0);
     REQUIRE(close(param(lat.full_expanded, "q1", "MagneticMultipoleP", "Kn1"),
                   0.04));
+    free_all(lat);
+}
+
+// ------------------------------------------------------------
+// Lazy evaluation of deferred expressions (lattice-construction.md,
+// s:lattice.expand; parameter-values-and-controllers.md, s:expressions)
+// ------------------------------------------------------------
+
+TEST_CASE("a deferred expression may name what is defined later",
+          "[expr][lattices][lazy]") {
+    // The standard's example: var_c needs var_a, which needs var_b, and both
+    // are defined by the time var_c is evaluated.
+    const std::string doc =
+        file("    - variables:\n"
+             "        - var_a: expr(2 * var_b)\n"
+             "        - var_b: 0.3\n"
+             "        - var_c: 3 * var_a\n"
+             "    - d1: {kind: Drift, length: expr(2 * late>length)}\n"
+             "    - late: {kind: Drift, length: 2.0}\n"
+             "    - early: {kind: Drift, length: var_c}\n"
+             "    - third: {kind: Drift, length: 2 * d1>length}\n",
+             "          - d1\n"
+             "          - late\n"
+             "          - early\n"
+             "          - third\n");
+    struct lattices lat = expand_PALS_string(doc.c_str(), nullptr);
+    INFO(joined(lat));
+    REQUIRE(lat.problems.count == 0);
+    REQUIRE(close(param(lat.full_expanded, "early", nullptr, "length"), 1.8));
+    REQUIRE(close(param(lat.full_expanded, "d1", nullptr, "length"), 4.0));
+    REQUIRE(close(param(lat.full_expanded, "third", nullptr, "length"), 8.0));
+    free_all(lat);
+}
+
+TEST_CASE("an immediate expression may not reach, through a deferred one, what "
+          "is defined later",
+          "[expr][lattices][lazy][problems]") {
+    struct Case {
+        const char* defs;
+        const char* message;
+        const char* text;  // what `early>length` is left holding
+    };
+    const Case cases[] = {
+        // A deferred variable naming a later variable.
+        {"    - variables: [{var_d: expr(var_e)}]\n"
+         "    - early: {kind: Drift, length: var_d}\n"
+         "    - late: {kind: Drift, length: 2.0}\n"
+         "    - variables: [{var_e: 0.7}]\n",
+         "early.length: 'var_e' is not yet defined where this expression is "
+         "evaluated: var_d",
+         "var_d"},
+        // A deferred element parameter naming a later element, two steps on.
+        {"    - variables: [{var_d: expr(2 * d1>length)}]\n"
+         "    - d1: {kind: Drift, length: expr(late>length)}\n"
+         "    - early: {kind: Drift, length: 1 + var_d}\n"
+         "    - late: {kind: Drift, length: 2.0}\n",
+         "early.length: 'late>length' is not yet defined where this "
+         "expression is evaluated: 1 + var_d",
+         "1 + var_d"},
+    };
+    for (const Case& c : cases) {
+        INFO(c.defs);
+        struct lattices lat = expand_PALS_string(
+            file(c.defs, "          - early\n          - late\n").c_str(),
+            nullptr);
+        INFO(joined(lat));
+        REQUIRE(lat.problems.count == 1);
+        REQUIRE(std::string(lat.problems.items[0].message) == c.message);
+        REQUIRE(lat.problems.items[0].severity == PROBLEM_ERROR);
+        REQUIRE(text_of(lat.full_expanded, "early", "length") == c.text);
+        free_all(lat);
+    }
+}
+
+TEST_CASE("a set may not reach, through a deferred expression, what is defined "
+          "later",
+          "[expr][lattices][lazy][set][problems]") {
+    const std::string doc =
+        file("    - variables: [{var_d: expr(var_e)}]\n"
+             "    - early: {kind: Drift, length: 1.0}\n"
+             "    - set:\n"
+             "        parameter: early>length\n"
+             "        value: 2 * var_d\n"
+             "    - late: {kind: Drift, length: 2.0}\n"
+             "    - variables: [{var_e: 0.7}]\n",
+             "          - early\n"
+             "          - late\n",
+             "    - variables: [{pd: expr(pe)}]\n"
+             "    - set:\n"
+             "        parameter: late>length\n"
+             "        value: pd\n"
+             "    - variables: [{pe: 4}]\n");
+    struct lattices lat = expand_PALS_string(doc.c_str(), nullptr);
+    INFO(joined(lat));
+    REQUIRE(lat.problems.count == 2);
+    REQUIRE(any_contains(lat, "set 'early>length' on 'early': 'var_e' is not "
+                              "yet defined where this expression is evaluated: "
+                              "2 * var_d"));
+    REQUIRE(any_contains(lat, "set 'late>length' on 'late': 'pe' is not yet "
+                              "defined where this expression is evaluated: pd"));
+    REQUIRE(close(param(lat.full_expanded, "early", nullptr, "length"), 1.0));
+    REQUIRE(close(param(lat.full_expanded, "late", nullptr, "length"), 2.0));
+    free_all(lat);
+}
+
+TEST_CASE("a deferred set value may name what is defined later",
+          "[expr][lattices][lazy][set]") {
+    const std::string doc =
+        file("    - early: {kind: Drift, length: 1.0}\n"
+             "    - set:\n"
+             "        parameter: early>length\n"
+             "        value: expr(2 * late>length)\n"
+             "    - late: {kind: Drift, length: 2.0}\n",
+             "          - early\n"
+             "          - late\n");
+    struct lattices lat = expand_PALS_string(doc.c_str(), nullptr);
+    INFO(joined(lat));
+    REQUIRE(lat.problems.count == 0);
+    REQUIRE(close(param(lat.full_expanded, "early", nullptr, "length"), 4.0));
+    free_all(lat);
+}
+
+TEST_CASE("a deferred value is evaluated against the lattice as it stands",
+          "[expr][lattices][lazy][set]") {
+    // `e1` is evaluated, through var_d, before the set; `e2` follows it to the
+    // end of expansion.
+    const std::string doc =
+        file("    - q1: {kind: Drift, length: 1.0}\n"
+             "    - variables: [{var_d: expr(q1>length)}]\n"
+             "    - e1: {kind: Drift, length: 2 * var_d}\n"
+             "    - e2: {kind: Drift, length: expr(2 * var_d)}\n"
+             "    - set:\n"
+             "        parameter: q1>length\n"
+             "        value: 5.0\n",
+             "          - q1\n"
+             "          - e1\n"
+             "          - e2\n");
+    struct lattices lat = expand_PALS_string(doc.c_str(), nullptr);
+    INFO(joined(lat));
+    REQUIRE(lat.problems.count == 0);
+    REQUIRE(close(param(lat.full_expanded, "e1", nullptr, "length"), 2.0));
+    REQUIRE(close(param(lat.full_expanded, "e2", nullptr, "length"), 10.0));
+    free_all(lat);
+}
+
+TEST_CASE("a deferred random value draws once for each value that needs it",
+          "[expr][lattices][lazy][random]") {
+    // `a` and `b` each evaluate var_r, so each gets its own draw; within one
+    // expression var_r is one value.
+    const std::string doc =
+        file("    - variables: [{var_r: expr(random())}]\n"
+             "    - a: {kind: Drift, length: 1 + var_r}\n"
+             "    - b: {kind: Drift, length: 1 + var_r}\n"
+             "    - same: {kind: Drift, length: 1 + var_r - var_r}\n",
+             "          - a\n"
+             "          - b\n"
+             "          - same\n");
+    struct lattices lat = expand_PALS_string(doc.c_str(), nullptr);
+    INFO(joined(lat));
+    REQUIRE(lat.problems.count == 0);
+    REQUIRE(param(lat.full_expanded, "a", nullptr, "length") !=
+            param(lat.full_expanded, "b", nullptr, "length"));
+    REQUIRE(close(param(lat.full_expanded, "same", nullptr, "length"), 1.0));
     free_all(lat);
 }

@@ -287,7 +287,20 @@ static void execute_set(ryml::Tree& t, const SetCommand& cmd,
 
         bool was_expr = false;
         std::string body = strip_expr_wrapper(cmd.value, was_expr);
+        ctx.walk->move_to(cmd.value_node);
         EvalOutcome r = eval_expression(body, scoped, ctx.species);
+        std::string hidden = ctx.walk->hidden;
+        ctx.walk->move_to(ryml::NONE);
+        // A deferred value names what it likes: it is evaluated when needed,
+        // so one reaching what is not yet defined is still written.
+        if (!r.ok && !hidden.empty() && was_delayed) r.ok = true;
+        if (!r.ok && !hidden.empty()) {
+            add_problem(problems, where + ": '" + hidden +
+                                      "' is not yet defined where this "
+                                      "expression is evaluated: " + cmd.value);
+            ctx.mark_rejected(cmd.value_node);
+            return;
+        }
         if (pending) {
             add_problem(problems, where + ": '" + pending_name +
                                       "' has no value yet -- it is derived "
@@ -484,17 +497,23 @@ static bool run_random_seed(const ryml::Tree& t, size_t entry,
 // Walk the `facility` list in order (s:lattice.expand): each definition has its
 // inherits resolved and its immediate expressions evaluated as it is reached,
 // and each `set` acts on the definitions before it. So an immediate expression
-// keeps the value it had at its point in the list, while an `expr(...)` delayed
-// one is left for the evaluation after expansion. What an immediate expression
+// keeps the value it had at its point in the list, while an `expr(...)` deferred
+// one is evaluated lazily: only when a value the walk evaluates needs it, then
+// against what is defined at that point, and again after expansion. What an immediate expression
 // cannot evaluate yet -- it may need a parameter expansion computes -- is left
 // too, and evaluated (or reported) after expansion.
 void run_facility_list(ryml::Tree& t, const std::vector<size_t>& entries,
                        Provenance& prov, ProblemList& problems,
-                       const NodeTest& rejected) {
+                       const NodeTest& rejected, const NodeMark& reject) {
     std::map<std::string, size_t> everything;
     make_ele_map(everything, t, t.root_id());
 
-    EvalContext ctx = make_expression_context(t, ryml::NONE, rejected);
+    auto context = [&]() {
+        EvalContext c = make_expression_context(t, ryml::NONE, rejected);
+        c.reject = reject;
+        return c;
+    };
+    EvalContext ctx = context();
     SubstituteMode immediate;
     immediate.immediate_only = true;
 
@@ -540,7 +559,7 @@ void run_facility_list(ryml::Tree& t, const std::vector<size_t>& entries,
                         ctx, prov, problems);
             // A fresh context after each set: it wrote to the tree the next
             // expression reads, so a memoized value from before it is stale.
-            ctx = make_expression_context(t, ryml::NONE, rejected);
+            ctx = context();
         }
     }
     settle_girders();
@@ -553,9 +572,14 @@ void run_facility_list(ryml::Tree& t, const std::vector<size_t>& entries,
 void run_post_expansion_sets(ryml::Tree& t, size_t lat_node,
                              const std::vector<size_t>& entries,
                              Provenance& prov, ProblemList& problems,
-                             const NodeTest& rejected,
+                             const NodeTest& rejected, const NodeMark& reject,
                              std::vector<SetTarget>* written) {
     if (lat_node == ryml::NONE) return;
+    auto context = [&]() {
+        EvalContext c = make_expression_context(t, lat_node, rejected);
+        c.reject = reject;
+        return c;
+    };
     // The girders stand outside the lattice but are as much a part of the
     // machine, and a set may move one.
     const std::vector<size_t> girders = girder_defs(t);
@@ -569,8 +593,7 @@ void run_post_expansion_sets(ryml::Tree& t, size_t lat_node,
             // A definition: evaluated here, so a random() in it draws after
             // the `random_seed` before it. What does not evaluate yet is left
             // to the evaluation after the list, which reports it.
-            substitute_values(t, e, make_expression_context(t, lat_node, rejected),
-                              problems, immediate);
+            substitute_values(t, e, context(), problems, immediate);
             continue;
         }
         for (const SetCommand& cmd : cmds) {
@@ -578,8 +601,7 @@ void run_post_expansion_sets(ryml::Tree& t, size_t lat_node,
                         match_element_parameters(t, lat_node, cmd.param,
                                                  girders),
                         false,
-                        make_expression_context(t, lat_node, rejected), prov, problems,
-                        written);
+                        context(), prov, problems, written);
         }
     }
 }

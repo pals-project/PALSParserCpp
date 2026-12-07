@@ -261,11 +261,12 @@ static void run_post_expansion(ParsedData& work, size_t lat_node,
                                AuthoredParams& authored,
                                GirderSupport& girders,
                                const NodeTest& rejected,
+                               const NodeMark& reject,
                                ProblemList& problems) {
     ryml::Tree& t = work.tree;
     std::vector<SetTarget> set_writes;
     run_post_expansion_sets(t, lat_node, post, work.provenance, problems,
-                            rejected, &set_writes);
+                            rejected, reject, &set_writes);
     std::set<size_t> set_nodes;
     for (const SetTarget& w : set_writes) {
         size_t n = resolve_param_path(t, w.ele, w.path);
@@ -288,7 +289,7 @@ static void build_lattice(ParsedData& work, size_t lat_node,
                           std::map<std::string, size_t>& emap,
                           const std::vector<size_t>& post,
                           AuthoredParams& authored, const NodeTest& rejected,
-                          ProblemList& problems) {
+                          const NodeMark& reject, ProblemList& problems) {
     ryml::Tree& t = work.tree;
     expand_lattice(t, lat_node, emap, work.provenance, problems);
 
@@ -329,7 +330,7 @@ static void build_lattice(ParsedData& work, size_t lat_node,
 
     if (!post.empty())
         run_post_expansion(work, lat_node, post, delayed, authored, girders,
-                           rejected, problems);
+                           rejected, reject, problems);
 
     // Last, so the line indices it records are the finished ones -- the
     // bookkeeper caps every branch with a `branch_end` element.
@@ -411,18 +412,23 @@ static void make_expanded_and_adjunct(ParsedData* comb,
     clear_seed_log();
     check_definitions(t, problems);
     // A value holding a forward reference stays as text. Expansion copies it
-    // like any other, so it is known by the `combined` node it came from.
-    const std::set<size_t> forward =
+    // like any other, so it is known by the `combined` node it came from. The
+    // walks add to these the values that reach a later definition only through
+    // the deferred expressions they use, which no reading of the text shows.
+    std::set<size_t> forward =
         check_forward_references(t, work.provenance, problems);
-    NodeTest rejected;
-    if (!forward.empty())
-        rejected = [&](size_t n) {
-            auto p = work.provenance.find(n);
-            return p != work.provenance.end() && forward.count(p->second) != 0;
-        };
+    NodeTest rejected = [&](size_t n) {
+        if (forward.empty()) return false;
+        auto p = work.provenance.find(n);
+        return p != work.provenance.end() && forward.count(p->second) != 0;
+    };
+    NodeMark reject = [&](size_t n) {
+        auto p = work.provenance.find(n);
+        if (p != work.provenance.end()) forward.insert(p->second);
+    };
     seed_random(0);
     run_facility_list(t, pals_list_entries(t, "facility"), work.provenance,
-                      problems, rejected);
+                      problems, rejected, reject);
     const std::vector<size_t> post = pals_list_entries(t, "post_expansion");
 
     std::map<std::string, size_t> emap;
@@ -446,7 +452,8 @@ static void make_expanded_and_adjunct(ParsedData* comb,
                                   ? "no lattice found to expand"
                                   : "lattice '" + name_str + "' not found");
     } else {
-        build_lattice(work, lat_node, emap, post, authored, rejected, problems);
+        build_lattice(work, lat_node, emap, post, authored, rejected, reject,
+                      problems);
 
         size_t wrapper = t.parent(lat_node);
         skip = (wrapper != ryml::NONE && !t.is_root(wrapper) &&

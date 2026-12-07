@@ -276,11 +276,27 @@ static void substitute_scalar(ryml::Tree& t, size_t node, const EvalContext& ctx
     bool was_expr = false;
     std::string text = val_str(t, node);
     std::string body = strip_expr_wrapper(text, was_expr);
+    // A deferred expression is not evaluated by the walk; it is evaluated
+    // when something needs its value, and after `post_expansion`.
     if (was_expr && mode.immediate_only) return;
 
+    if (mode.immediate_only) ctx.walk->move_to(node);
     EvalOutcome r = eval_expression(body, ctx.resolve, ctx.species);
+    std::string hidden = ctx.walk->hidden;
+    ctx.walk->move_to(ryml::NONE);
     std::string sp;
-    if (r.ok) {
+    if (!r.ok && !hidden.empty()) {
+        // It reached, through the deferred expressions it uses, something not
+        // yet defined at this point of the walk. That is a forward reference
+        // like a direct one, so it is left as text everywhere it is copied.
+        std::string loc = short_location(t, node);
+        add_problem(problems,
+                    (loc.empty() ? "" : loc + ": ") + "'" + hidden +
+                        "' is not yet defined where this expression is "
+                        "evaluated: " + body,
+                    loc);
+        ctx.mark_rejected(node);
+    } else if (r.ok) {
         std::string num = format_double(r.value);
         t.set_val(node, t.to_arena(ryml::to_csubstr(num)));
         if (was_expr && mode.delayed && t.has_key(node))
@@ -338,6 +354,27 @@ std::vector<std::string> expression_identifiers(const std::string& s) {
         i = j;
     }
     return out;
+}
+
+bool later_in_list(const ryml::Tree& t, size_t target, size_t node) {
+    if (target == ryml::NONE || node == ryml::NONE) return false;
+    auto depth = [&](size_t n) {
+        size_t d = 0;
+        while ((n = t.parent(n)) != ryml::NONE) ++d;
+        return d;
+    };
+    size_t a = target, b = node;
+    size_t da = depth(a), db = depth(b);
+    for (; da > db; --da) a = t.parent(a);
+    for (; db > da; --db) b = t.parent(b);
+    if (a == b) return false;  // one holds the other
+    while (t.parent(a) != t.parent(b)) {
+        a = t.parent(a);
+        b = t.parent(b);
+    }
+    size_t common = t.parent(a);
+    if (common == ryml::NONE || !t.is_seq(common)) return false;
+    return t.child_pos(common, a) > t.child_pos(common, b);
 }
 
 // Resolves an element-parameter reference `element>group.sub. ... .param` to
@@ -408,23 +445,39 @@ static EvalContext expression_context(const ryml::Tree& t, size_t lat_node,
     // against reference cycles. A symbol whose defining expression is itself
     // unresolvable is reported as unknown.
     //
+    // During a walk (ctx.walk->at set) a definition later than the value being
+    // evaluated is not yet defined, and a deferred value is evaluated afresh for
+    // each value the walk evaluates -- so a random() in it draws once for each
+    // (s:random.seed) -- rather than once for the context.
+    //
     // The resolver recurses through itself, so it is held by a shared_ptr that
     // the returned lookup owns, and reached from inside through a weak_ptr: a
     // closure owning a shared_ptr to itself would never be freed.
-    auto cache = std::make_shared<std::map<std::string, double>>();
+    // The cache keeps, beside each value, the walk position it was evaluated
+    // at: ryml::NONE for an immediate value, good everywhere.
+    auto cache =
+        std::make_shared<std::map<std::string, std::pair<size_t, double>>>();
     auto active = std::make_shared<std::set<std::string>>();
     auto resolve = std::make_shared<SymbolLookup>();
     std::weak_ptr<SymbolLookup> self = resolve;
     const ryml::Tree* tp = &t;
     SpeciesLookup species = ctx.species;
+    std::shared_ptr<WalkPoint> walk = ctx.walk;
     *resolve = [defs, def_nodes, writable, tp, emap, cache, active, self,
-                species, rejected](
+                species, rejected, walk](
                    const std::string& name, double& out) -> bool {
         auto ci = cache->find(name);
-        if (ci != cache->end()) {
-            out = ci->second;
+        if (ci != cache->end() &&
+            (ci->second.first == ryml::NONE || ci->second.first == walk->at)) {
+            out = ci->second.second;
             return true;
         }
+        auto not_yet = [&](size_t def) {
+            if (walk->at == ryml::NONE || !later_in_list(*tp, def, walk->at))
+                return false;
+            if (walk->hidden.empty()) walk->hidden = name;
+            return true;
+        };
         // An element-parameter reference (`element>group. ... .param`) resolves
         // to that parameter's value, evaluated as an expression in turn.
         std::string body;
@@ -432,6 +485,7 @@ static EvalContext expression_context(const ryml::Tree& t, size_t lat_node,
             size_t vn = resolve_ele_param_ref(*tp, *emap, name);
             if (vn == ryml::NONE) return false;
             if (rejected && rejected(vn)) return false;
+            if (not_yet(vn)) return false;
             body = val_str(*tp, vn);
         } else {
             // The definition as it stands now, not as it stood when the
@@ -441,6 +495,7 @@ static EvalContext expression_context(const ryml::Tree& t, size_t lat_node,
             auto ni = def_nodes->find(name);
             if (ni == def_nodes->end()) return false;
             if (rejected && rejected(ni->second)) return false;
+            if (not_yet(ni->second)) return false;
             body = val_str(*tp, ni->second);
         }
         if (!active->insert(name).second) return false;  // cycle
@@ -457,7 +512,7 @@ static EvalContext expression_context(const ryml::Tree& t, size_t lat_node,
                     ni->second,
                     writable->to_arena(ryml::to_csubstr(format_double(r.value))));
         }
-        (*cache)[name] = r.value;
+        (*cache)[name] = {was_expr ? walk->at : ryml::NONE, r.value};
         out = r.value;
         return true;
     };

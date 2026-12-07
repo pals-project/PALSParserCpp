@@ -11,7 +11,8 @@
 // and the work tree in the middle is taken through, in order:
 //
 //   1. pals_evaluate.cpp    check the constants and variables
-//   2. pals_sets.cpp        walk `facility`: inherits, immediate expressions,
+//   2. pals_sets.cpp        walk `facility`: inherits, immediate expressions
+//                           (and, lazily, the deferred ones they need),
 //                           pre-expansion sets
 //   3. pals_structure.cpp   expand the root lattice: substitution, repeats,
 //                           sub-lines, inherits, forks, multipass
@@ -29,6 +30,7 @@
 #include <cstddef>
 #include <functional>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -103,13 +105,44 @@ void expand_lattice(ryml::Tree& t, size_t lat_node,
 // `rejected`, when set, says which value nodes hold an expression that may not
 // be evaluated because it names something defined later (see
 // check_forward_references). Nothing that reads such a value evaluates either.
+// `reject`, when set, adds a value node to those `rejected` reports.
 using NodeTest = std::function<bool(size_t)>;
+using NodeMark = std::function<void(size_t)>;
+
+// Where the walk of the `facility` or `post_expansion` list stands
+// (lattice-construction.md, s:lattice.expand). Deferred expressions are
+// evaluated lazily: only when a value the walk evaluates needs one, and then
+// against the document as it stands at that point of the walk. So while `at`
+// is set -- the value node being evaluated -- a constant, variable or element
+// parameter defined later than `at`, in a list holding both, is not yet
+// defined, however it is reached: the resolver fails on it and names it in
+// `hidden`. `at` is ryml::NONE outside the walks, where everything is defined.
+struct WalkPoint {
+    size_t at = ryml::NONE;
+    std::string hidden;  // the first name found not yet defined
+    void move_to(size_t node) {
+        at = node;
+        hidden.clear();
+    }
+};
+
 struct EvalContext {
     SymbolLookup resolve;
     SpeciesLookup species;
     NodeTest rejected;
+    NodeMark reject;
+    std::shared_ptr<WalkPoint> walk = std::make_shared<WalkPoint>();
     bool rejects(size_t node) const { return rejected && rejected(node); }
+    void mark_rejected(size_t node) const {
+        if (reject) reject(node);
+    }
 };
+
+// Whether `target` comes after `node` in a list holding both: their nearest
+// common ancestor is a sequence, and `target`'s branch of it is the later one.
+// The keys of one map have no order, so two parameters of an element, or a
+// `facility` entry and a `post_expansion` one, are never later than each other.
+bool later_in_list(const ryml::Tree& t, size_t target, size_t node);
 
 // Build the evaluation context for `t`. Once the lattice `lat_node` is expanded
 // an unqualified element name means an element of it, so its elements win over
@@ -249,19 +282,22 @@ struct SetTarget {
 // Walk the `facility` list in order (s:lattice.expand), resolving each
 // definition's inherits and immediate expressions as it is reached and running
 // each `set` against the definitions before it and the girders.
+//
+// An immediate expression that, through the deferred expressions it uses,
+// needs something not yet defined is reported, and given to `reject`.
 void run_facility_list(ryml::Tree& t, const std::vector<size_t>& entries,
                        Provenance& prov, ProblemList& problems,
-                       const NodeTest& rejected);
+                       const NodeTest& rejected, const NodeMark& reject);
 
 // Walk the `post_expansion` list in order: each definition's immediate
 // expressions are evaluated as it is reached, each `random_seed` resets the
 // random number sequence, and each `set` runs against the expanded lattice
 // and the girders. `written`, when given, collects one target per
-// parameter written.
+// parameter written. `reject` as for run_facility_list.
 void run_post_expansion_sets(ryml::Tree& t, size_t lat_node,
                              const std::vector<size_t>& entries,
                              Provenance& prov, ProblemList& problems,
-                             const NodeTest& rejected,
+                             const NodeTest& rejected, const NodeMark& reject,
                              std::vector<SetTarget>* written = nullptr);
 
 // ------------------------------------------------------------

@@ -289,6 +289,14 @@ void run_facility_list(ryml::Tree& t, const std::vector<size_t>& entries,
                        Provenance& prov, ProblemList& problems,
                        const NodeTest& rejected, const NodeMark& reject);
 
+// The `combined` node of every `set` value in the `facility` and
+// `post_expansion` lists, mapped to that set's `parameter` target. A parameter a
+// set wrote is linked to its set's value (link_to_writer), and an expanded copy
+// keeps its definition's link, so a parameter whose provenance is a key here
+// was written by a set.
+std::map<size_t, std::string> set_value_sources(const ryml::Tree& t,
+                                                const Provenance& prov);
+
 // Walk the `post_expansion` list in order: each definition's immediate
 // expressions are evaluated as it is reached, each `random_seed` resets the
 // random number sequence, and each `set` runs against the expanded lattice

@@ -386,6 +386,19 @@ static std::vector<SetCommand> entry_set_commands(const ryml::Tree& t,
     return out;
 }
 
+std::map<size_t, std::string> set_value_sources(const ryml::Tree& t,
+                                                const Provenance& prov) {
+    std::map<size_t, std::string> out;
+    ProblemList ignored;  // the set passes report malformed sets themselves
+    for (const char* list : {"facility", "post_expansion"})
+        for (size_t entry : pals_list_entries(t, list))
+            for (const SetCommand& cmd : entry_set_commands(t, entry, ignored)) {
+                auto p = prov.find(cmd.value_node);
+                if (p != prov.end()) out.emplace(p->second, cmd.param);
+            }
+    return out;
+}
+
 // Resolve the `inherit`s of the facility definition `def` -- the element's own
 // and those of its parameter groups -- against the definitions made before it.
 // Inheritance is immediate (lattice-elements.md): the values are copied into

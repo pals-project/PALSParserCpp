@@ -754,37 +754,201 @@ TEST_CASE("a post-expansion set that changes a length moves the lattice",
     free_all(lat);
 }
 
-TEST_CASE("controllers stay authoritative over a post-expansion set",
-          "[expr][lattices][set][controller]") {
-    // s:lattice.expand applies the ABSOLUTE controllers after the
-    // post_expansion list, so a controller-driven parameter keeps the
-    // controller's value even when a later set writes it.
+namespace {
+
+// A beamline `main` holding one quadrupole `q1` (Kn1L 0.1) driven by the
+// ABSOLUTE controller `ps1`, with `facility_extra` after the beamline (so a
+// set there can reach `q1`) and `post` as the post_expansion list.
+std::string absolute_controlled_q1(const std::string& facility_extra,
+                                   const std::string& post = "") {
+    return facility_file("    - ps1:\n"
+                         "        kind: Controller\n"
+                         "        controls:\n"
+                         "          - parameter: q1>MagneticMultipoleP.Kn1L\n"
+                         "            expression: 0.9\n"
+                             "    - main:\n"
+                             "        kind: BeamLine\n"
+                             "        line:\n" +
+                             std::string(BEGIN_ENTRY) +
+                             "          - q1:\n"
+                             "              kind: Quadrupole\n"
+                             "              length: 0.5\n"
+                             "              MagneticMultipoleP:\n"
+                             "                Kn1L: 0.1\n"
+                             "          - q2:\n"
+                             "              kind: Quadrupole\n"
+                             "              length: 0.5\n" +
+                             facility_extra,
+                         "main", post);
+}
+
+}  // namespace
+
+TEST_CASE("a post-expansion set of an ABSOLUTE-controlled parameter is an error",
+          "[expr][lattices][set][controller][problems]") {
+    // s:set: "It is an error for a `set` to target a parameter that is
+    // controlled by an ABSOLUTE controller". The controller's value still wins.
     const std::string doc =
-        facility_file("    - ps1:\n"
-                      "        kind: Controller\n"
-                      "        controls:\n"
-                      "          - parameter: q1>MagneticMultipoleP.Kn1L\n"
-                      "            expression: 0.9\n"
-                      "    - main:\n"
-                      "        kind: BeamLine\n"
-                      "        line:\n" +
-                      std::string(BEGIN_ENTRY) +
-                      "          - q1:\n"
-                      "              kind: Quadrupole\n"
-                      "              length: 0.5\n"
-                      "              MagneticMultipoleP:\n"
-                      "                Kn1L: 0.1\n",
-                      "main",
-                      "    - set:\n"
-                      "        parameter: q1>MagneticMultipoleP.Kn1L\n"
-                      "        value: 0.2\n");
+        absolute_controlled_q1("", "    - set:\n"
+                                   "        parameter: q1>MagneticMultipoleP.Kn1L\n"
+                                   "        value: 0.2\n");
 
     struct lattices lat = expand_PALS_string(doc.c_str(), nullptr);
-    REQUIRE(joined(lat) == "");
+    std::vector<std::string> msgs = problem_messages(lat);
+    REQUIRE(msgs.size() == 1);
+    REQUIRE(any_contains(msgs, "set 'q1>MagneticMultipoleP.Kn1L': "
+                               "q1>MagneticMultipoleP.Kn1L is controlled by an "
+                               "ABSOLUTE controller"));
     REQUIRE(close(one_param(lat.full_expanded, "q1", "MagneticMultipoleP", "Kn1L"),
                   0.9));
 
     free_all(lat);
+}
+
+TEST_CASE("a facility set of an ABSOLUTE-controlled parameter is an error",
+          "[expr][lattices][set][controller][problems]") {
+    const std::string doc =
+        absolute_controlled_q1("    - set:\n"
+                               "        parameter: q1>MagneticMultipoleP.Kn1L\n"
+                               "        value: 0.2\n");
+
+    struct lattices lat = expand_PALS_string(doc.c_str(), nullptr);
+    std::vector<std::string> msgs = problem_messages(lat);
+    REQUIRE(msgs.size() == 1);
+    REQUIRE(any_contains(msgs, "is controlled by an ABSOLUTE controller"));
+
+    free_all(lat);
+}
+
+TEST_CASE("a set of a parameter interdependent with an ABSOLUTE-controlled "
+          "one is an error",
+          "[expr][lattices][set][controller][problems]") {
+    // Kn1 and Kn1L are one family: writing Kn1 restates the controlled Kn1L.
+    const std::string doc =
+        absolute_controlled_q1("", "    - set:\n"
+                                   "        parameter: q1>MagneticMultipoleP.Kn1\n"
+                                   "        value: 0.2\n");
+
+    struct lattices lat = expand_PALS_string(doc.c_str(), nullptr);
+    std::vector<std::string> msgs = problem_messages(lat);
+    REQUIRE(msgs.size() == 1);
+    REQUIRE(any_contains(msgs, "and the set writes Kn1, which is "
+                               "interdependent with it"));
+
+    free_all(lat);
+}
+
+TEST_CASE("a delayed set of an ABSOLUTE-controlled parameter is reported once",
+          "[expr][lattices][set][controller][problems]") {
+    // The set rule covers it; the "controlled and assigned a delayed
+    // evaluation expression" rule is not reported on top.
+    const std::string doc =
+        absolute_controlled_q1("", "    - set:\n"
+                                   "        parameter: q1>MagneticMultipoleP.Kn1L\n"
+                                   "        value: expr(0.2)\n");
+
+    struct lattices lat = expand_PALS_string(doc.c_str(), nullptr);
+    std::vector<std::string> msgs = problem_messages(lat);
+    REQUIRE(msgs.size() == 1);
+    REQUIRE(any_contains(msgs, "is controlled by an ABSOLUTE controller"));
+
+    free_all(lat);
+}
+
+TEST_CASE("a set of a parameter no controller drives is not reported",
+          "[expr][lattices][set][controller]") {
+    const std::string doc =
+        absolute_controlled_q1("", "    - sets:\n"
+                                   "        - q2>MagneticMultipoleP.Kn1L: 0.2\n");
+
+    struct lattices lat = expand_PALS_string(doc.c_str(), nullptr);
+    REQUIRE(joined(lat) == "");
+    REQUIRE(close(one_param(lat.full_expanded, "q2", "MagneticMultipoleP", "Kn1L"),
+                  0.2));
+    REQUIRE(close(one_param(lat.full_expanded, "q1", "MagneticMultipoleP", "Kn1L"),
+                  0.9));
+
+    free_all(lat);
+}
+
+TEST_CASE("a name matching elements with different values is an error",
+          "[expr][lattices][set][problems]") {
+    // s:expressions: after branch expansion, an element name matching several
+    // elements needs them all to have the same value of the parameter.
+    const std::string line =
+        "    - q1:\n"
+        "        kind: Quadrupole\n"
+        "        length: 0.5\n"
+        "        MagneticMultipoleP:\n"
+        "          Kn1L: 0.1\n"
+        "    - q2:\n"
+        "        kind: Quadrupole\n"
+        "        length: 0.5\n"
+        "    - main:\n"
+        "        kind: BeamLine\n"
+        "        line:\n" +
+        std::string(BEGIN_ENTRY) +
+        "          - q1\n"
+        "          - q1\n"
+        "          - q2\n";
+    const std::string copy_q1 =
+        "    - set:\n"
+        "        parameter: q2>MagneticMultipoleP.Kn1L\n"
+        "        value: 2*q1>MagneticMultipoleP.Kn1L\n";
+
+    SECTION("the copies agree: the shared value is used") {
+        struct lattices lat = expand_PALS_string(
+            facility_file(line, "main", copy_q1).c_str(), nullptr);
+        REQUIRE(joined(lat) == "");
+        REQUIRE(close(one_param(lat.full_expanded, "q2", "MagneticMultipoleP",
+                                "Kn1L"),
+                      0.2));
+        free_all(lat);
+    }
+    SECTION("the copies differ: an error naming the values") {
+        struct lattices lat = expand_PALS_string(
+            facility_file(line, "main",
+                          "    - set:\n"
+                          "        parameter: q1#2>MagneticMultipoleP.Kn1L\n"
+                          "        value: 0.3\n" +
+                              copy_q1)
+                .c_str(),
+            nullptr);
+        REQUIRE(any_contains(problem_messages(lat),
+                             "'q1>MagneticMultipoleP.Kn1L' matches 2 elements "
+                             "of the expanded lattice that do not all have the "
+                             "same value (0.1, 0.3)"));
+        free_all(lat);
+    }
+    SECTION("a delayed expression evaluated at the end is checked too") {
+        struct lattices lat = expand_PALS_string(
+            facility_file(line, "main",
+                          "    - variables:\n"
+                          "        - v: expr(q1>MagneticMultipoleP.Kn1L)\n"
+                          "    - set:\n"
+                          "        parameter: q1#2>MagneticMultipoleP.Kn1L\n"
+                          "        value: 0.3\n")
+                .c_str(),
+            nullptr);
+        REQUIRE(any_contains(problem_messages(lat),
+                             "do not all have the same value (0.1, 0.3)"));
+        free_all(lat);
+    }
+    SECTION("before expansion the name means the definition") {
+        struct lattices lat = expand_PALS_string(
+            facility_file(line +
+                              "    - set:\n"
+                              "        parameter: q2>MagneticMultipoleP.Kn1L\n"
+                              "        value: 3*q1>MagneticMultipoleP.Kn1L\n",
+                          "main",
+                          "    - set:\n"
+                          "        parameter: q1#2>MagneticMultipoleP.Kn1L\n"
+                          "        value: 0.3\n")
+                .c_str(),
+            nullptr);
+        REQUIRE(joined(lat) == "");
+        free_all(lat);
+    }
 }
 
 TEST_CASE("a set whose target matches nothing is reported",

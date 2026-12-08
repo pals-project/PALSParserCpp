@@ -508,6 +508,8 @@ EvalOutcome eval_expression(const std::string& text, const SymbolLookup& lookup,
     r.value = v;
   } catch (const ParseError& e) {
     r.error = e.why;
+  } catch (const LookupError& e) {
+    r.error = e.why;
   } catch (...) {
     // Not an evaluable expression; r.ok stays false.
     r.error = "not a valid expression";

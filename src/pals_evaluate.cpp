@@ -402,6 +402,45 @@ static size_t resolve_ele_param_ref(const ryml::Tree& t,
     return node;
 }
 
+// Every element of the expanded lattice under `node`, by name, in lattice
+// order. Unlike make_ele_map, which keeps the first, a name used several times
+// keeps every use.
+static void collect_lattice_elements(
+    const ryml::Tree& t, size_t node,
+    std::map<std::string, std::vector<size_t>>& out) {
+    if (node == ryml::NONE || t.is_val(node)) return;
+    if (t.is_map(node)) {
+        size_t first = t.first_child(node);
+        if (first != ryml::NONE && t.has_key(first) && t.is_map(first) &&
+            t.has_child(first, ryml::to_csubstr("kind")))
+            out[key_str(t, first)].push_back(first);
+    }
+    for (size_t c = t.first_child(node); c != ryml::NONE; c = t.next_sibling(c))
+        collect_lattice_elements(t, c, out);
+}
+
+// The value nodes an element-parameter reference names in the expanded
+// lattice: one per element of that name, NONE where an element does not carry
+// the parameter. Empty when the name is not an element of the expanded lattice.
+static std::vector<size_t> lattice_param_refs(
+    const ryml::Tree& t,
+    const std::map<std::string, std::vector<size_t>>& lat_eles,
+    const std::string& ref) {
+    std::vector<size_t> out;
+    size_t gt = ref.find('>');
+    if (gt == std::string::npos) return out;
+    std::string rest = ref.substr(gt + 1);
+    if (rest.empty() || rest.find('>') != std::string::npos) return out;
+    auto it = lat_eles.find(ref.substr(0, gt));
+    if (it == lat_eles.end()) return out;
+    std::vector<std::string> path = split_dots(rest);
+    for (size_t ele : it->second) {
+        size_t node = resolve_param_path(t, ele, path);
+        out.push_back(node != ryml::NONE && t.has_val(node) ? node : ryml::NONE);
+    }
+    return out;
+}
+
 // Builds the expression-evaluation context for `t`: a resolver for user
 // constants/variables and element-parameter references, and the species-name
 // lookup that lets a particle-data function take a symbol. The tables the two
@@ -427,6 +466,10 @@ static EvalContext expression_context(const ryml::Tree& t, size_t lat_node,
     auto emap = std::make_shared<std::map<std::string, size_t>>();
     if (lat_node != ryml::NONE) make_ele_map(*emap, t, lat_node);
     make_ele_map(*emap, t, t.root_id());
+    // After branch expansion a name may match several elements, which must all
+    // carry the same value for the parameter referenced (s:expressions).
+    auto lat_eles = std::make_shared<std::map<std::string, std::vector<size_t>>>();
+    if (lat_node != ryml::NONE) collect_lattice_elements(t, lat_node, *lat_eles);
 
     EvalContext ctx;
     ctx.rejected = rejected;
@@ -466,8 +509,8 @@ static EvalContext expression_context(const ryml::Tree& t, size_t lat_node,
     const ryml::Tree* tp = &t;
     SpeciesLookup species = ctx.species;
     std::shared_ptr<WalkPoint> walk = ctx.walk;
-    *resolve = [defs, def_nodes, writable, tp, emap, cache, active, self,
-                species, rejected, walk](
+    *resolve = [defs, def_nodes, writable, tp, emap, lat_eles, cache, active,
+                self, species, rejected, walk](
                    const std::string& name, double& out) -> bool {
         auto ci = cache->find(name);
         if (ci != cache->end() &&
@@ -484,6 +527,58 @@ static EvalContext expression_context(const ryml::Tree& t, size_t lat_node,
         // An element-parameter reference (`element>group. ... .param`) resolves
         // to that parameter's value, evaluated as an expression in turn.
         std::string body;
+        std::vector<size_t> uses = lattice_param_refs(*tp, *lat_eles, name);
+        if (uses.size() > 1) {
+            // The name matches several elements of the expanded lattice: each
+            // is evaluated, and they must agree.
+            for (size_t vn : uses) {
+                if (vn == ryml::NONE) continue;
+                if (rejected && rejected(vn)) return false;
+                if (not_yet(vn)) return false;
+            }
+            if (!active->insert(name).second) return false;  // cycle
+            std::shared_ptr<SymbolLookup> me = self.lock();
+            std::vector<std::string> shown;
+            bool missing = false, differ = false, any_expr = false;
+            double first = 0.0;
+            bool have_first = false;
+            for (size_t vn : uses) {
+                if (vn == ryml::NONE) {
+                    missing = true;
+                    shown.push_back("unset");
+                    continue;
+                }
+                bool was_expr = false;
+                std::string b = strip_expr_wrapper(val_str(*tp, vn), was_expr);
+                any_expr = any_expr || was_expr;
+                EvalOutcome r = eval_expression(b, *me, species);
+                if (!r.ok) {
+                    active->erase(name);
+                    return false;
+                }
+                shown.push_back(format_double(r.value));
+                if (!have_first) {
+                    first = r.value;
+                    have_first = true;
+                } else if (r.value != first) {
+                    differ = true;
+                }
+            }
+            active->erase(name);
+            if (!have_first) return false;
+            if (differ || missing) {
+                std::string list;
+                for (const std::string& s : shown)
+                    list += (list.empty() ? "" : ", ") + s;
+                throw LookupError{"'" + name + "' matches " +
+                                  std::to_string(uses.size()) +
+                                  " elements of the expanded lattice that do "
+                                  "not all have the same value (" + list + ")"};
+            }
+            (*cache)[name] = {any_expr ? walk->at : ryml::NONE, first};
+            out = first;
+            return true;
+        }
         if (name.find('>') != std::string::npos) {
             size_t vn = resolve_ele_param_ref(*tp, *emap, name);
             if (vn == ryml::NONE) return false;

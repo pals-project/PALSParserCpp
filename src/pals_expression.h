@@ -57,6 +57,16 @@ struct EvalOutcome {
 using SymbolLookup = std::function<bool(const std::string& name, double& out)>;
 
 /**
+ * @brief Thrown by a SymbolLookup that knows the name but finds its value in
+ * error. eval_expression() catches it and reports @ref why in
+ * EvalOutcome::error, in place of the "unknown" message returning false gives.
+ * @ingroup expr
+ */
+struct LookupError {
+  std::string why;
+};
+
+/**
  * @brief Looks up a user-defined *species-name* symbol by name.
  * @ingroup expr
  *

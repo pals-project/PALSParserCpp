@@ -547,6 +547,7 @@ static void apply_targets(ryml::Tree& t, const TargetMap& targets,
                      [](const auto& a, const auto& b) {
                          return a->second.seq < b->second.seq;
                      });
+    const std::map<size_t, std::string> set_sources = set_value_sources(t, prov);
 
     for (const auto& it : in_order) {
         size_t def = it->first.first;
@@ -554,11 +555,42 @@ static void apply_targets(ryml::Tree& t, const TargetMap& targets,
         std::vector<std::string> path = split_dots(it->first.second);
         std::string where = key_str(t, def) + ">" + it->first.second;
 
+        // "It is an error for a `set` to target a parameter that is controlled
+        // by an ABSOLUTE controller, or a parameter that is interdependent with
+        // a controlled parameter" (s:set). A parameter a set wrote is linked to
+        // that set's value; a controller's own write drops the link, so a set
+        // already overridden on an earlier pass is not reported again.
+        bool set_conflict = false;
+        if (tg.has_absolute) {
+            std::set<std::string> family =
+                linked_family(path.size() >= 2 ? path[path.size() - 2] : "",
+                              path.back());
+            if (family.empty()) family.insert(path.back());
+            std::vector<std::string> member = path;
+            for (const std::string& m : family) {
+                member.back() = m;
+                size_t n = resolve_param_path(t, def, member);
+                if (n == ryml::NONE) continue;
+                auto p = prov.find(n);
+                if (p == prov.end()) continue;
+                auto s = set_sources.find(p->second);
+                if (s == set_sources.end()) continue;
+                std::string msg = "set '" + s->second + "': " + where +
+                                  " is controlled by an ABSOLUTE controller";
+                if (m != path.back())
+                    msg += ", and the set writes " + m +
+                           ", which is interdependent with it";
+                add_problem(problems, msg);
+                set_conflict = true;
+            }
+        }
+
         // "A given lattice parameter may not be assigned a delayed evaluation
         // expression and be controlled by a controller." This runs before
         // substitute_values, while the `expr(...)` wrapper is still there to see.
+        // A set that wrote the expression was reported just above.
         size_t existing = resolve_param_path(t, def, path);
-        if (existing != ryml::NONE && t.has_val(existing)) {
+        if (!set_conflict && existing != ryml::NONE && t.has_val(existing)) {
             bool was_expr = false;
             strip_expr_wrapper(val_str(t, existing), was_expr);
             if (was_expr)

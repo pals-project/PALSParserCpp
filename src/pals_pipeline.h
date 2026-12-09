@@ -117,12 +117,19 @@ using NodeMark = std::function<void(size_t)>;
 // parameter defined later than `at`, in a list holding both, is not yet
 // defined, however it is reached: the resolver fails on it and names it in
 // `hidden`. `at` is ryml::NONE outside the walks, where everything is defined.
+//
+// `evaluation` counts the evaluations started, in the walks or after them. A
+// deferred value is evaluated afresh for each, so a random() in it draws once
+// for each parameter value it ends up setting (s:random.seed), however many
+// deferred expressions it is reached through.
 struct WalkPoint {
     size_t at = ryml::NONE;
     std::string hidden;  // the first name found not yet defined
+    unsigned long evaluation = 0;
     void move_to(size_t node) {
         at = node;
         hidden.clear();
+        ++evaluation;
     }
 };
 

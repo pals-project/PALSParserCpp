@@ -122,16 +122,38 @@ using NodeMark = std::function<void(size_t)>;
 // deferred value is evaluated afresh for each, so a random() in it draws once
 // for each parameter value it ends up setting (s:random.seed), however many
 // deferred expressions it is reached through.
+//
+// `user`, when set, names the immediate expression being evaluated: each
+// element parameter the resolver reaches for it, directly or through the
+// deferred expressions it evaluates, is logged (log_immediate_use), so a use
+// of a parameter an ABSOLUTE controller controls can be reported once the
+// controllers are known.
 struct WalkPoint {
     size_t at = ryml::NONE;
     std::string hidden;  // the first name found not yet defined
     unsigned long evaluation = 0;
+    std::string user;
     void move_to(size_t node) {
         at = node;
         hidden.clear();
+        user.clear();
         ++evaluation;
     }
 };
+
+// An element parameter (`element>group. ... .param`) an immediate expression
+// used, and the expression that used it, for the report.
+struct ImmediateUse {
+    std::string element;
+    std::string path;  // dotted
+    std::string user;
+};
+
+// The uses logged since the last clear_immediate_uses(), for this thread.
+// Expansion clears the log before the `facility` walk.
+void log_immediate_use(const std::string& ref, const std::string& user);
+void clear_immediate_uses();
+const std::vector<ImmediateUse>& immediate_uses();
 
 struct EvalContext {
     SymbolLookup resolve;

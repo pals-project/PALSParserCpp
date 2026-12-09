@@ -415,6 +415,7 @@ static void evaluate_in_order(ryml::Tree& t, Controllers& cs,
                 v.done = true;
                 continue;
             }
+            global.walk->move_to(ryml::NONE);  // an evaluation of its own
             EvalOutcome r = init_value(vi);
             if (r.ok) {
                 locals[ci][v.name] = r.value;
@@ -437,6 +438,7 @@ static void evaluate_in_order(ryml::Tree& t, Controllers& cs,
         for (CtrlControl& cc : c.controls) {
             bool was_expr = false;
             std::string body = strip_expr_wrapper(cc.text, was_expr);
+            global.walk->move_to(ryml::NONE);  // an evaluation of its own
             EvalOutcome r = eval_expression(body, res, global.species);
             // The `expression` keeps its text -- it is what the controller
             // does when its variables change -- and the number it gives now

@@ -280,7 +280,9 @@ static void substitute_scalar(ryml::Tree& t, size_t node, const EvalContext& ctx
     // when something needs its value, and after `post_expansion`.
     if (was_expr && mode.immediate_only) return;
 
-    if (mode.immediate_only) ctx.walk->move_to(node);
+    // Outside the walks every name is defined, but this is still an
+    // evaluation of its own.
+    ctx.walk->move_to(mode.immediate_only ? node : ryml::NONE);
     EvalOutcome r = eval_expression(body, ctx.resolve, ctx.species);
     std::string hidden = ctx.walk->hidden;
     ctx.walk->move_to(ryml::NONE);
@@ -492,17 +494,19 @@ static EvalContext expression_context(const ryml::Tree& t, size_t lat_node,
     // unresolvable is reported as unknown.
     //
     // During a walk (ctx.walk->at set) a definition later than the value being
-    // evaluated is not yet defined, and a deferred value is evaluated afresh for
-    // each value the walk evaluates -- so a random() in it draws once for each
+    // evaluated is not yet defined. A deferred value is evaluated afresh for
+    // each evaluation (WalkPoint::evaluation), in the walks or after them -- so
+    // a random() in it draws once for each parameter value it sets
     // (s:random.seed) -- rather than once for the context.
     //
     // The resolver recurses through itself, so it is held by a shared_ptr that
     // the returned lookup owns, and reached from inside through a weak_ptr: a
     // closure owning a shared_ptr to itself would never be freed.
-    // The cache keeps, beside each value, the walk position it was evaluated
-    // at: ryml::NONE for an immediate value, good everywhere.
-    auto cache =
-        std::make_shared<std::map<std::string, std::pair<size_t, double>>>();
+    // The cache keeps, beside each value, the evaluation it was made for:
+    // kForever for an immediate value, good for every evaluation.
+    static constexpr unsigned long kForever = ~0UL;
+    auto cache = std::make_shared<
+        std::map<std::string, std::pair<unsigned long, double>>>();
     auto active = std::make_shared<std::set<std::string>>();
     auto resolve = std::make_shared<SymbolLookup>();
     std::weak_ptr<SymbolLookup> self = resolve;
@@ -514,7 +518,8 @@ static EvalContext expression_context(const ryml::Tree& t, size_t lat_node,
                    const std::string& name, double& out) -> bool {
         auto ci = cache->find(name);
         if (ci != cache->end() &&
-            (ci->second.first == ryml::NONE || ci->second.first == walk->at)) {
+            (ci->second.first == kForever ||
+             ci->second.first == walk->evaluation)) {
             out = ci->second.second;
             return true;
         }
@@ -575,7 +580,7 @@ static EvalContext expression_context(const ryml::Tree& t, size_t lat_node,
                                   " elements of the expanded lattice that do "
                                   "not all have the same value (" + list + ")"};
             }
-            (*cache)[name] = {any_expr ? walk->at : ryml::NONE, first};
+            (*cache)[name] = {any_expr ? walk->evaluation : kForever, first};
             out = first;
             return true;
         }
@@ -586,15 +591,21 @@ static EvalContext expression_context(const ryml::Tree& t, size_t lat_node,
             if (not_yet(vn)) return false;
             body = val_str(*tp, vn);
         } else {
-            // The definition as it stands now, not as it stood when the
-            // context was made: a definition already evaluated -- here or by
-            // the pass over its own entry -- holds its number, and a random()
-            // in it must not be drawn again.
+            // An immediate definition as it stands now, not as it stood when
+            // the context was made: one already evaluated -- here or by the
+            // pass over its own entry -- holds its number, and a random() in
+            // it must not be drawn again. A deferred one as it was written:
+            // the pass over its own entry writes its number over it too, but
+            // each evaluation that reaches it evaluates it afresh.
             auto ni = def_nodes->find(name);
             if (ni == def_nodes->end()) return false;
             if (rejected && rejected(ni->second)) return false;
             if (not_yet(ni->second)) return false;
             body = val_str(*tp, ni->second);
+            auto di = defs->find(name);
+            bool deferred = false;
+            if (di != defs->end()) strip_expr_wrapper(di->second, deferred);
+            if (deferred) body = di->second;
         }
         if (!active->insert(name).second) return false;  // cycle
         bool was_expr = false;
@@ -610,7 +621,7 @@ static EvalContext expression_context(const ryml::Tree& t, size_t lat_node,
                     ni->second,
                     writable->to_arena(ryml::to_csubstr(format_double(r.value))));
         }
-        (*cache)[name] = {was_expr ? walk->at : ryml::NONE, r.value};
+        (*cache)[name] = {was_expr ? walk->evaluation : kForever, r.value};
         out = r.value;
         return true;
     };

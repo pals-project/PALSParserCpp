@@ -866,3 +866,33 @@ TEST_CASE("malformed controllers are reported", "[controllers][problems]") {
         free_all(lat);
     }
 }
+
+TEST_CASE("each control expression reaching a deferred random variable draws "
+          "anew",
+          "[controllers][random]") {
+    // s:random.seed: each parameter value a deferred expression sets gets its
+    // own draw, through a controller as much as directly.
+    const std::string doc =
+        lattice_with("    - variables: [{v: expr(random())}]\n"
+                     "    - knob:\n"
+                     "        kind: Controller\n"
+                     "        controls:\n"
+                     "          - parameter: Qa>MagneticMultipoleP.Kn1L\n"
+                     "            expression: v\n"
+                     "          - parameter: Qb>MagneticMultipoleP.Kn1L\n"
+                     "            expression: v\n",
+                     "                - Qa:\n"
+                     "                    kind: Quadrupole\n"
+                     "                    MagneticMultipoleP: {Kn1L: 0.0}\n"
+                     "                - Qb:\n"
+                     "                    kind: Quadrupole\n"
+                     "                    MagneticMultipoleP: {Kn1L: 0.0}\n");
+    struct lattices lat = expand_PALS_string(doc.c_str(), nullptr);
+    INFO(joined(lat));
+    REQUIRE(lat.problems.count == 0);
+    REQUIRE(expanded_param(lat.full_expanded, "Qa", "MagneticMultipoleP",
+                           "Kn1L") !=
+            expanded_param(lat.full_expanded, "Qb", "MagneticMultipoleP",
+                           "Kn1L"));
+    free_all(lat);
+}

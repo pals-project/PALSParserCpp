@@ -46,6 +46,11 @@ struct CtrlControl {
     std::string text;               // expression source
     bool ok = false;                // evaluated to a number
     double value = 0.0;
+    // ABSOLUTE control of lattice parameters: the value for each matched
+    // element, by element. The expression is evaluated once for each, so each
+    // gets its own draw from a random() reached through a deferred expression
+    // (s:random.seed); the first is `value`.
+    std::map<size_t, double> per_element;
     // Set when `param` names another controller's variable rather than a
     // lattice parameter; that is what makes controllers a hierarchy.
     size_t target_ctrl = SIZE_MAX;
@@ -315,7 +320,7 @@ static std::vector<size_t> controller_order(const std::vector<Ctrl>& ctrls,
 // Controllers are walked from the top of the hierarchy downwards, so a variable
 // driven from above already holds its driving value by the time the controller
 // owning it is evaluated.
-static void evaluate_in_order(ryml::Tree& t, Controllers& cs,
+static void evaluate_in_order(ryml::Tree& t, size_t lat_node, Controllers& cs,
                               const std::vector<size_t>& order,
                               const EvalContext& global,
                               ProblemList& problems) {
@@ -461,7 +466,26 @@ static void evaluate_in_order(ryml::Tree& t, Controllers& cs,
                 add_problem(problems, msg);
             }
 
-            if (cc.target_ctrl == SIZE_MAX) continue;
+            if (cc.target_ctrl == SIZE_MAX) {
+                // Each lattice parameter an ABSOLUTE control sets is a value
+                // of its own, evaluated afresh. Not RELATIVE ones: they set
+                // nothing during expansion.
+                if (!c.absolute || !cc.ok || lat_node == ryml::NONE) continue;
+                ElementMatches m =
+                    match_element_parameters(t, lat_node, cc.param);
+                bool first = true;
+                for (size_t def : m.elements) {
+                    if (first) {
+                        cc.per_element[def] = cc.value;
+                        first = false;
+                        continue;
+                    }
+                    global.walk->move_to(ryml::NONE);
+                    EvalOutcome e = eval_expression(body, res, global.species);
+                    cc.per_element[def] = e.ok ? e.value : cc.value;
+                }
+                continue;
+            }
             // Only ABSOLUTE control reaches the variable now. A RELATIVE
             // controller describes how the variable *changes* once the program
             // varies the knob, which is outside lattice expansion.
@@ -521,8 +545,11 @@ static TargetMap gather_targets(const ryml::Tree& t, size_t lat_node,
                 tg.expr_nodes.push_back(cc.expr_node);
                 if (c.absolute) {
                     tg.has_absolute = true;
-                    if (cc.ok)
-                        tg.sum += cc.value;
+                    if (cc.ok) {
+                        auto pe = cc.per_element.find(def);
+                        tg.sum += pe == cc.per_element.end() ? cc.value
+                                                             : pe->second;
+                    }
                     else
                         tg.failed = true;
                 } else {
@@ -663,7 +690,7 @@ void evaluate_controllers(ryml::Tree& t, size_t lat_node,
     if (cs.ctrls.empty()) return;
 
     std::vector<size_t> order = controller_order(cs.ctrls, problems);
-    evaluate_in_order(t, cs, order, global, problems);
+    evaluate_in_order(t, lat_node, cs, order, global, problems);
     if (lat_node == ryml::NONE) return;
 
     TargetMap targets = gather_targets(t, lat_node, cs, order, problems);

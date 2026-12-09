@@ -896,3 +896,38 @@ TEST_CASE("each control expression reaching a deferred random variable draws "
                            "Kn1L"));
     free_all(lat);
 }
+
+TEST_CASE("a control matching several parameters draws anew for each",
+          "[controllers][random]") {
+    // s:random.seed: each parameter value a deferred expression sets gets its
+    // own draw, including each parameter one `controls` entry matches.
+    const std::string doc =
+        lattice_with("    - variables: [{v: expr(random())}]\n"
+                     "    - knob:\n"
+                     "        kind: Controller\n"
+                     "        controls:\n"
+                     "          - parameter: Q.*>MagneticMultipoleP.Kn1L\n"
+                     "            expression: 1 + v\n",
+                     "                - Qa:\n"
+                     "                    kind: Quadrupole\n"
+                     "                    MagneticMultipoleP: {Kn1L: 0.0}\n"
+                     "                - Qb:\n"
+                     "                    kind: Quadrupole\n"
+                     "                    MagneticMultipoleP: {Kn1L: 0.0}\n"
+                     "                - Qc:\n"
+                     "                    kind: Quadrupole\n"
+                     "                    MagneticMultipoleP: {Kn1L: 0.0}\n");
+    struct lattices lat = expand_PALS_string(doc.c_str(), nullptr);
+    INFO(joined(lat));
+    REQUIRE(lat.problems.count == 0);
+    std::set<double> seen;
+    for (const char* q : {"Qa", "Qb", "Qc"}) {
+        double k = expanded_param(lat.full_expanded, q, "MagneticMultipoleP",
+                                  "Kn1L");
+        REQUIRE(k >= 1.0);
+        REQUIRE(k < 2.0);
+        seen.insert(k);
+    }
+    REQUIRE(seen.size() == 3);
+    free_all(lat);
+}

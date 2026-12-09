@@ -1510,3 +1510,41 @@ TEST_CASE("a deferred set value matches SELF at each evaluation",
                   1.0));  // 2 * (0.25 + 0.25)
     free_all(lat);
 }
+
+TEST_CASE("SELF in an element parameter names the element holding it",
+          "[expr][lattices]") {
+    // s:expressions: immediate and deferred alike. The deferred value is
+    // matched at each evaluation, so the second copy, given its own length in
+    // the line, uses that; the immediate one was evaluated on the definition.
+    const std::string doc = facility_file(
+        "    - q1:\n"
+        "        kind: Quadrupole\n"
+        "        length: 0.4\n"
+        "        MagneticMultipoleP:\n"
+        "          Kn1L: expr(0.3 * SELF>length)\n"
+        "          Ks1L: 0.5 * SELF>length\n"
+        "    - main:\n"
+        "        kind: BeamLine\n"
+        "        line:\n" +
+            std::string(BEGIN_ENTRY) +
+            "          - q1\n"
+            "          - q1:\n"
+            "              length: 0.2\n",
+        "main");
+    struct lattices lat = expand_PALS_string(doc.c_str(), nullptr);
+    INFO(joined(lat));
+    REQUIRE(lat.problems.count == 0);
+    REQUIRE(close(nth_param(lat.full_expanded, "q1", 0, "MagneticMultipoleP",
+                            "Kn1L"),
+                  0.12));
+    REQUIRE(close(nth_param(lat.full_expanded, "q1", 1, "MagneticMultipoleP",
+                            "Kn1L"),
+                  0.06));
+    REQUIRE(close(nth_param(lat.full_expanded, "q1", 0, "MagneticMultipoleP",
+                            "Ks1L"),
+                  0.2));
+    REQUIRE(close(nth_param(lat.full_expanded, "q1", 1, "MagneticMultipoleP",
+                            "Ks1L"),
+                  0.2));
+    free_all(lat);
+}

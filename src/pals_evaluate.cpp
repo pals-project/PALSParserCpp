@@ -317,7 +317,16 @@ static void substitute_scalar(ryml::Tree& t, size_t node, const EvalContext& ctx
     }
     size_t outer_holder = ctx.walk->holder;
     ctx.walk->holder = holding_element(t, node);
-    EvalOutcome r = eval_expression(body, ctx.resolve, ctx.species);
+    EvalOutcome r;
+    auto st = ctx.settled->find(node);
+    if (was_expr && !mode.immediate_only && st != ctx.settled->end()) {
+        r.ok = true;  // a reference to it evaluated it already
+        r.value = st->second;
+    } else {
+        r = eval_expression(body, ctx.resolve, ctx.species);
+        if (r.ok && was_expr && !mode.immediate_only)
+            (*ctx.settled)[node] = r.value;
+    }
     ctx.walk->holder = outer_holder;
     std::string hidden = ctx.walk->hidden;
     ctx.walk->move_to(ryml::NONE);
@@ -545,9 +554,32 @@ static EvalContext expression_context(const ryml::Tree& t, size_t lat_node,
     const ryml::Tree* tp = &t;
     SpeciesLookup species = ctx.species;
     std::shared_ptr<WalkPoint> walk = ctx.walk;
+    std::shared_ptr<std::map<size_t, double>> settled = ctx.settled;
     *resolve = [defs, def_nodes, writable, tp, emap, lat_eles, cache, active,
-                self, species, rejected, walk](
+                self, species, rejected, walk, settled](
                    const std::string& name, double& out) -> bool {
+        // The value of the element parameter at `vn`, whose text is `b`:
+        // outside the walks a deferred one is evaluated once, and shared with
+        // the parameter itself (EvalContext::settled).
+        auto param_value = [&](size_t vn, const std::string& b, bool was_expr,
+                               const SymbolLookup& me) -> EvalOutcome {
+            bool share = was_expr && walk->at == ryml::NONE;
+            if (share) {
+                auto s = settled->find(vn);
+                if (s != settled->end()) {
+                    EvalOutcome r;
+                    r.ok = true;
+                    r.value = s->second;
+                    return r;
+                }
+            }
+            size_t outer = walk->holder;
+            walk->holder = holding_element(*tp, vn);
+            EvalOutcome r = eval_expression(b, me, species);
+            walk->holder = outer;
+            if (share && r.ok) (*settled)[vn] = r.value;
+            return r;
+        };
         // `SELF>path` (s:set): a parameter of the element holding the
         // deferred value being evaluated, matched afresh at each evaluation.
         if (name.compare(0, 5, "SELF>") == 0) {
@@ -568,7 +600,7 @@ static EvalContext expression_context(const ryml::Tree& t, size_t lat_node,
             bool was_expr = false;
             std::string b = strip_expr_wrapper(val_str(*tp, vn), was_expr);
             std::shared_ptr<SymbolLookup> me = self.lock();
-            EvalOutcome r = eval_expression(b, *me, species);
+            EvalOutcome r = param_value(vn, b, was_expr, *me);
             active->erase(key);
             if (!r.ok) return false;
             out = r.value;
@@ -590,7 +622,7 @@ static EvalContext expression_context(const ryml::Tree& t, size_t lat_node,
         // An element-parameter reference (`element>group. ... .param`) resolves
         // to that parameter's value, evaluated as an expression in turn.
         std::string body;
-        size_t holder = ryml::NONE;
+        size_t param = ryml::NONE;  // the element parameter `name` reaches
         std::vector<size_t> uses = lattice_param_refs(*tp, *lat_eles, name);
         if (uses.size() > 1) {
             // The name matches several elements of the expanded lattice: each
@@ -615,10 +647,7 @@ static EvalContext expression_context(const ryml::Tree& t, size_t lat_node,
                 bool was_expr = false;
                 std::string b = strip_expr_wrapper(val_str(*tp, vn), was_expr);
                 any_expr = any_expr || was_expr;
-                size_t outer = walk->holder;
-                walk->holder = holding_element(*tp, vn);
-                EvalOutcome r = eval_expression(b, *me, species);
-                walk->holder = outer;
+                EvalOutcome r = param_value(vn, b, was_expr, *me);
                 if (!r.ok) {
                     active->erase(name);
                     return false;
@@ -661,7 +690,7 @@ static EvalContext expression_context(const ryml::Tree& t, size_t lat_node,
             if (rejected && rejected(vn)) return false;
             if (not_yet(vn)) return false;
             body = val_str(*tp, vn);
-            holder = holding_element(*tp, vn);
+            param = vn;
         } else {
             // An immediate definition as it stands now, not as it stood when
             // the context was made: one already evaluated -- here or by the
@@ -685,10 +714,15 @@ static EvalContext expression_context(const ryml::Tree& t, size_t lat_node,
         std::shared_ptr<SymbolLookup> me = self.lock();
         // A parameter's value is evaluated with its own element as `SELF`; a
         // constant or variable has none.
-        size_t outer = walk->holder;
-        walk->holder = holder;
-        EvalOutcome r = eval_expression(body, *me, species);
-        walk->holder = outer;
+        EvalOutcome r;
+        if (param != ryml::NONE) {
+            r = param_value(param, body, was_expr, *me);
+        } else {
+            size_t outer = walk->holder;
+            walk->holder = ryml::NONE;
+            r = eval_expression(body, *me, species);
+            walk->holder = outer;
+        }
         active->erase(name);
         if (!r.ok) return false;
         if (writable && !was_expr) {

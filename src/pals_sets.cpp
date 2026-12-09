@@ -270,17 +270,22 @@ static void execute_set(ryml::Tree& t, const SetCommand& cmd,
                                   double& out) -> bool {
             if (name == "PARAMETER")
                 return operand(ele, tg.path, matches.path.back(), out, true);
-            if (name.compare(0, 5, "SELF>") == 0)
+            if (name.compare(0, 5, "SELF>") == 0) {
+                if (!was_delayed)
+                    log_immediate_use(ename + ">" + name.substr(5), where);
                 return operand(ele, split_dots(name.substr(5)), name, out);
+            }
             // An `element>path` reference reads by the same rules: the written
             // value, else zero, else -- when a family member is written, so the
             // value is still to be derived -- an error.
             size_t gt = name.find('>');
             if (pre && gt != std::string::npos) {
                 auto it = emap.find(name.substr(0, gt));
-                if (it != emap.end())
+                if (it != emap.end()) {
+                    if (!was_delayed) log_immediate_use(name, where);
                     return operand(it->second, split_dots(name.substr(gt + 1)),
                                    name, out);
+                }
             }
             return ctx.resolve ? ctx.resolve(name, out) : false;
         };
@@ -288,6 +293,7 @@ static void execute_set(ryml::Tree& t, const SetCommand& cmd,
         bool was_expr = false;
         std::string body = strip_expr_wrapper(cmd.value, was_expr);
         ctx.walk->move_to(cmd.value_node);
+        if (!was_delayed) ctx.walk->user = where;
         EvalOutcome r = eval_expression(body, scoped, ctx.species);
         std::string hidden = ctx.walk->hidden;
         ctx.walk->move_to(ryml::NONE);

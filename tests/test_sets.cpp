@@ -1341,3 +1341,147 @@ TEST_CASE("the seeds the system chose are recorded in the adjunct",
     REQUIRE(recorded_seeds(lat).empty());
     free_all(lat);
 }
+
+namespace {
+
+// absolute_controlled_q1 with ps1 made RELATIVE.
+std::string relative_controlled_q1(const std::string& facility_extra) {
+    std::string doc = absolute_controlled_q1(facility_extra);
+    const std::string kind = "        kind: Controller\n";
+    doc.replace(doc.find(kind), kind.size(),
+                kind + "        control_type: RELATIVE\n");
+    return doc;
+}
+
+}  // namespace
+
+TEST_CASE("an immediate expression may not use an ABSOLUTE-controlled "
+          "parameter",
+          "[expr][lattices][controller][problems]") {
+    // s:controller: the controller sets q1's Kn1L only at the end of
+    // expansion, so the walk would read a value the lattice does not end with.
+    SECTION("directly") {
+        const std::string doc = absolute_controlled_q1(
+            "    - variables: [{x: 2*q1>MagneticMultipoleP.Kn1L}]\n");
+        struct lattices lat = expand_PALS_string(doc.c_str(), nullptr);
+        std::vector<std::string> msgs = problem_messages(lat);
+        REQUIRE(msgs.size() == 1);
+        REQUIRE(any_contains(msgs, "an immediate expression uses "
+                                   "'q1>MagneticMultipoleP.Kn1L', which is "
+                                   "controlled by an ABSOLUTE controller"));
+        free_all(lat);
+    }
+    SECTION("through a deferred variable it evaluates") {
+        const std::string doc = absolute_controlled_q1(
+            "    - variables:\n"
+            "        - w: expr(q1>MagneticMultipoleP.Kn1L)\n"
+            "        - x: 2*w\n");
+        struct lattices lat = expand_PALS_string(doc.c_str(), nullptr);
+        std::vector<std::string> msgs = problem_messages(lat);
+        REQUIRE(msgs.size() == 1);
+        REQUIRE(any_contains(msgs, "'2*w': an immediate expression uses "
+                                   "'q1>MagneticMultipoleP.Kn1L'"));
+        free_all(lat);
+    }
+    SECTION("a member of its family") {
+        const std::string doc = absolute_controlled_q1(
+            "    - variables: [{x: 2*q1>MagneticMultipoleP.Kn1}]\n");
+        struct lattices lat = expand_PALS_string(doc.c_str(), nullptr);
+        REQUIRE(any_contains(problem_messages(lat),
+                             "uses 'q1>MagneticMultipoleP.Kn1', which is "
+                             "interdependent with "
+                             "'q1>MagneticMultipoleP.Kn1L', which is "
+                             "controlled by an ABSOLUTE controller"));
+        free_all(lat);
+    }
+    SECTION("in a facility set value") {
+        const std::string doc = absolute_controlled_q1(
+            "    - set:\n"
+            "        parameter: q2>MagneticMultipoleP.Kn1L\n"
+            "        value: q1>MagneticMultipoleP.Kn1L\n");
+        struct lattices lat = expand_PALS_string(doc.c_str(), nullptr);
+        std::vector<std::string> msgs = problem_messages(lat);
+        REQUIRE(msgs.size() == 1);
+        REQUIRE(any_contains(msgs, "uses 'q1>MagneticMultipoleP.Kn1L', which "
+                                   "is controlled by an ABSOLUTE controller"));
+        free_all(lat);
+    }
+    SECTION("in a post_expansion set value") {
+        const std::string doc = absolute_controlled_q1(
+            "", "    - set:\n"
+                "        parameter: q2>MagneticMultipoleP.Kn1L\n"
+                "        value: 2*q1>MagneticMultipoleP.Kn1L\n");
+        struct lattices lat = expand_PALS_string(doc.c_str(), nullptr);
+        std::vector<std::string> msgs = problem_messages(lat);
+        REQUIRE(msgs.size() == 1);
+        REQUIRE(any_contains(msgs, "uses 'q1>MagneticMultipoleP.Kn1L', which "
+                                   "is controlled by an ABSOLUTE controller"));
+        free_all(lat);
+    }
+}
+
+TEST_CASE("a deferred expression evaluated at the end sees the controlled "
+          "value",
+          "[expr][lattices][controller]") {
+    // Not an error: evaluated after the controllers, it reads what they set.
+    const std::string doc = absolute_controlled_q1(
+        "    - variables: [{y: expr(2*q1>MagneticMultipoleP.Kn1L)}]\n"
+        "    - set:\n"
+        "        parameter: q2>MagneticMultipoleP.Kn1L\n"
+        "        value: expr(y)\n");
+    struct lattices lat = expand_PALS_string(doc.c_str(), nullptr);
+    INFO(joined(lat));
+    REQUIRE(lat.problems.count == 0);
+    REQUIRE(close(one_param(lat.full_expanded, "q2", "MagneticMultipoleP",
+                            "Kn1L"),
+                  1.8));
+    free_all(lat);
+}
+
+TEST_CASE("an immediate expression may use a RELATIVE-controlled parameter",
+          "[expr][lattices][controller]") {
+    // A RELATIVE controller changes nothing during expansion.
+    const std::string doc = relative_controlled_q1(
+        "    - variables: [{x: 2*q1>MagneticMultipoleP.Kn1L}]\n"
+        "    - set:\n"
+        "        parameter: q2>MagneticMultipoleP.Kn1L\n"
+        "        value: x\n");
+    struct lattices lat = expand_PALS_string(doc.c_str(), nullptr);
+    INFO(joined(lat));
+    REQUIRE(lat.problems.count == 0);
+    REQUIRE(close(one_param(lat.full_expanded, "q2", "MagneticMultipoleP",
+                            "Kn1L"),
+                  0.2));
+    free_all(lat);
+}
+
+TEST_CASE("an initial value may not use an ABSOLUTE-driven controller "
+          "variable",
+          "[controller][problems]") {
+    const std::string doc = absolute_controlled_q1(
+        "    - ps2:\n"
+        "        kind: Controller\n"
+        "        variables: [{cur: 0.1}]\n"
+        "        controls:\n"
+        "          - parameter: q2>MagneticMultipoleP.Kn1L\n"
+        "            expression: cur\n"
+        "    - top:\n"
+        "        kind: Controller\n"
+        "        controls:\n"
+        "          - parameter: ps2>cur\n"
+        "            expression: 0.3\n"
+        "    - ps3:\n"
+        "        kind: Controller\n"
+        "        variables: [{k: 2*ps2>cur}]\n"
+        "        controls:\n"
+        "          - parameter: q2>MagneticMultipoleP.Kn2L\n"
+        "            expression: k\n");
+    struct lattices lat = expand_PALS_string(doc.c_str(), nullptr);
+    std::vector<std::string> msgs = problem_messages(lat);
+    INFO(joined(lat));
+    REQUIRE(msgs.size() == 1);
+    REQUIRE(any_contains(msgs, "controller 'ps3' variable 'k': its initial "
+                               "value uses 'ps2>cur', which is controlled by "
+                               "an ABSOLUTE controller"));
+    free_all(lat);
+}

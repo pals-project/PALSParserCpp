@@ -334,6 +334,21 @@ static void evaluate_in_order(ryml::Tree& t, size_t lat_node, Controllers& cs,
     // a circular set of initial values does not evaluate.
     std::map<size_t, EvalOutcome> init_memo;
     std::set<size_t> init_active;
+
+    // The variables an ABSOLUTE controller drives. An initial value may not
+    // use one (s:controller): it would read the initial value the driving
+    // replaces.
+    std::map<size_t, std::string> abs_driven;  // variable -> its full name
+    for (const Ctrl& c : ctrls) {
+        if (!c.absolute) continue;
+        for (const CtrlControl& cc : c.controls) {
+            if (cc.target_ctrl == SIZE_MAX) continue;
+            auto v = cs.var_of.find({cc.target_ctrl, cc.target_var});
+            if (v != cs.var_of.end())
+                abs_driven[v->second] =
+                    ctrls[cc.target_ctrl].name + ">" + cc.target_var;
+        }
+    }
     std::function<EvalOutcome(size_t)> init_value =
         [&](size_t vi) -> EvalOutcome {
         auto m = init_memo.find(vi);
@@ -361,6 +376,14 @@ static void evaluate_in_order(ryml::Tree& t, size_t lat_node, Controllers& cs,
                                       double& out) -> bool {
             size_t vj = cs.var_named(ci, name);
             if (vj != SIZE_MAX) {
+                auto d = abs_driven.find(vj);
+                if (d != abs_driven.end())
+                    add_problem(problems,
+                                "controller '" + ctrls[ci].name +
+                                    "' variable '" + vars[vi].name +
+                                    "': its initial value uses '" + d->second +
+                                    "', which is controlled by an ABSOLUTE "
+                                    "controller");
                 EvalOutcome o = init_value(vj);
                 if (!o.ok) {
                     if (o.error == "circular initial values") circular = true;
@@ -421,7 +444,10 @@ static void evaluate_in_order(ryml::Tree& t, size_t lat_node, Controllers& cs,
                 continue;
             }
             global.walk->move_to(ryml::NONE);  // an evaluation of its own
+            global.walk->user = "controller '" + c.name + "' variable '" +
+                                v.name + "'";
             EvalOutcome r = init_value(vi);
+            global.walk->user.clear();
             if (r.ok) {
                 locals[ci][v.name] = r.value;
                 set_scalar_num(t, v.node, r.value);
@@ -561,6 +587,53 @@ static TargetMap gather_targets(const ryml::Tree& t, size_t lat_node,
     return targets;
 }
 
+// "It is an error for an immediate expression to use a parameter that is
+// controlled by an ABSOLUTE controller, or a parameter that is interdependent
+// with a controlled parameter" (s:controller): the controller sets it only at
+// the end of expansion, so the expression would read a value the lattice does
+// not end with. The uses were logged as the walks and the initial values were
+// evaluated (log_immediate_use); a controlled parameter is known by the name
+// of the element carrying it, which is the name the walk reached it by.
+static void check_immediate_uses(const ryml::Tree& t, const TargetMap& targets,
+                                 ProblemList& problems) {
+    const std::vector<ImmediateUse>& uses = immediate_uses();
+    if (uses.empty()) return;
+    // "element>path" of each controlled parameter and its family members ->
+    // the controlled parameter.
+    std::map<std::string, std::string> controlled;
+    for (const auto& kv : targets) {
+        if (!kv.second.has_absolute) continue;
+        std::string ele = key_str(t, kv.first.first);
+        std::vector<std::string> path = split_dots(kv.first.second);
+        std::string where = ele + ">" + kv.first.second;
+        std::set<std::string> family =
+            linked_family(path.size() >= 2 ? path[path.size() - 2] : "",
+                          path.back());
+        family.insert(path.back());
+        for (const std::string& m : family) {
+            std::vector<std::string> member = path;
+            member.back() = m;
+            std::string name = ele + ">";
+            for (size_t i = 0; i < member.size(); ++i)
+                name += (i ? "." : "") + member[i];
+            controlled.emplace(name, where);
+        }
+    }
+    for (const ImmediateUse& u : uses) {
+        std::string name = u.element + ">" + u.path;
+        auto c = controlled.find(name);
+        if (c == controlled.end()) continue;
+        std::string msg = u.user + ": an immediate expression uses '" + name +
+                          "', which is ";
+        if (c->second == name)
+            msg += "controlled by an ABSOLUTE controller";
+        else
+            msg += "interdependent with '" + c->second +
+                   "', which is controlled by an ABSOLUTE controller";
+        add_problem(problems, msg);
+    }
+}
+
 // Apply the ABSOLUTE controllers to the lattice parameters they drive.
 //
 // Applied in the order the controls were reached, not in the map's key order:
@@ -694,6 +767,7 @@ void evaluate_controllers(ryml::Tree& t, size_t lat_node,
     if (lat_node == ryml::NONE) return;
 
     TargetMap targets = gather_targets(t, lat_node, cs, order, problems);
+    check_immediate_uses(t, targets, problems);
     apply_targets(t, targets, prov, problems);
     if (drivers) record_drivers(t, targets, prov, *drivers);
 }

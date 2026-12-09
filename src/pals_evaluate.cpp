@@ -40,6 +40,24 @@ static std::string short_location(const ryml::Tree& t, size_t node) {
     return key;
 }
 
+static std::vector<ImmediateUse>& mutable_immediate_uses() {
+    thread_local std::vector<ImmediateUse> log;
+    return log;
+}
+
+void log_immediate_use(const std::string& ref, const std::string& user) {
+    size_t gt = ref.find('>');
+    if (gt == std::string::npos || gt == 0 || gt + 1 >= ref.size()) return;
+    mutable_immediate_uses().push_back(
+        {ref.substr(0, gt), ref.substr(gt + 1), user});
+}
+
+void clear_immediate_uses() { mutable_immediate_uses().clear(); }
+
+const std::vector<ImmediateUse>& immediate_uses() {
+    return mutable_immediate_uses();
+}
+
 // ============================================================
 // EXPRESSION EVALUATION
 // ============================================================
@@ -283,6 +301,10 @@ static void substitute_scalar(ryml::Tree& t, size_t node, const EvalContext& ctx
     // Outside the walks every name is defined, but this is still an
     // evaluation of its own.
     ctx.walk->move_to(mode.immediate_only ? node : ryml::NONE);
+    if (mode.immediate_only) {
+        std::string loc = short_location(t, node);
+        ctx.walk->user = (loc.empty() ? "" : loc + ": ") + "'" + body + "'";
+    }
     EvalOutcome r = eval_expression(body, ctx.resolve, ctx.species);
     std::string hidden = ctx.walk->hidden;
     ctx.walk->move_to(ryml::NONE);
@@ -516,6 +538,8 @@ static EvalContext expression_context(const ryml::Tree& t, size_t lat_node,
     *resolve = [defs, def_nodes, writable, tp, emap, lat_eles, cache, active,
                 self, species, rejected, walk](
                    const std::string& name, double& out) -> bool {
+        if (!walk->user.empty() && name.find('>') != std::string::npos)
+            log_immediate_use(name, walk->user);
         auto ci = cache->find(name);
         if (ci != cache->end() &&
             (ci->second.first == kForever ||

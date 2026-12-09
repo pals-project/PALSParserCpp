@@ -410,6 +410,7 @@ static void make_expanded_and_adjunct(ParsedData* comb,
     // reset comes just before the walk, so a `random_seed` of the seed it
     // chose, put at the head of `facility`, repeats the run.
     clear_seed_log();
+    clear_immediate_uses();
     check_definitions(t, problems);
     // A value holding a forward reference stays as text. Expansion copies it
     // like any other, so it is known by the `combined` node it came from. The

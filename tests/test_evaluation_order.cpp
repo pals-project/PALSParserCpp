@@ -800,24 +800,25 @@ TEST_CASE("a deferred value is evaluated against the lattice as it stands",
     free_all(lat);
 }
 
-TEST_CASE("a deferred random value draws once for each value that needs it",
+TEST_CASE("a deferred random value draws once for each use",
           "[expr][lattices][lazy][random]") {
-    // `a` and `b` each evaluate var_r, so each gets its own draw; within one
-    // expression var_r is one value.
+    // `a` and `b` each evaluate var_r, so each gets its own draw; and each
+    // occurrence of var_r is a use of its own, so `twice` draws twice
+    // (s:random.seed).
     const std::string doc =
         file("    - variables: [{var_r: expr(random())}]\n"
              "    - a: {kind: Drift, length: 1 + var_r}\n"
              "    - b: {kind: Drift, length: 1 + var_r}\n"
-             "    - same: {kind: Drift, length: 1 + var_r - var_r}\n",
+             "    - twice: {kind: Drift, length: 1 + var_r - var_r}\n",
              "          - a\n"
              "          - b\n"
-             "          - same\n");
+             "          - twice\n");
     struct lattices lat = expand_PALS_string(doc.c_str(), nullptr);
     INFO(joined(lat));
     REQUIRE(lat.problems.count == 0);
     REQUIRE(param(lat.full_expanded, "a", nullptr, "length") !=
             param(lat.full_expanded, "b", nullptr, "length"));
-    REQUIRE(close(param(lat.full_expanded, "same", nullptr, "length"), 1.0));
+    REQUIRE(param(lat.full_expanded, "twice", nullptr, "length") != 1.0);
     free_all(lat);
 }
 
@@ -826,19 +827,20 @@ TEST_CASE("each deferred parameter a deferred random value sets gets its own "
           "[expr][lattices][lazy][random]") {
     // Evaluated at the end of expansion, not by the walk. `a` and `b` reach
     // var_r directly, `c` and `d` through `w`: every parameter value draws
-    // anew (s:random.seed), and within one evaluation var_r is one value.
+    // anew (s:random.seed), and so does each occurrence of a name in one
+    // expression: `twice` reaches var_r twice, through w and directly.
     const std::string doc =
         file("    - variables: [{var_r: expr(random())}, {w: expr(var_r)}]\n"
              "    - a: {kind: Drift, length: expr(1 + var_r)}\n"
              "    - b: {kind: Drift, length: expr(1 + var_r)}\n"
              "    - c: {kind: Drift, length: expr(1 + w)}\n"
              "    - d: {kind: Drift, length: expr(1 + w)}\n"
-             "    - same: {kind: Drift, length: expr(1 + w - var_r)}\n",
+             "    - twice: {kind: Drift, length: expr(1 + w - var_r)}\n",
              "          - a\n"
              "          - b\n"
              "          - c\n"
              "          - d\n"
-             "          - same\n");
+             "          - twice\n");
     struct lattices lat = expand_PALS_string(doc.c_str(), nullptr);
     INFO(joined(lat));
     REQUIRE(lat.problems.count == 0);
@@ -846,6 +848,6 @@ TEST_CASE("each deferred parameter a deferred random value sets gets its own "
     for (const char* e : {"a", "b", "c", "d"})
         seen.insert(param(lat.full_expanded, e, nullptr, "length"));
     REQUIRE(seen.size() == 4);
-    REQUIRE(close(param(lat.full_expanded, "same", nullptr, "length"), 1.0));
+    REQUIRE(param(lat.full_expanded, "twice", nullptr, "length") != 1.0);
     free_all(lat);
 }

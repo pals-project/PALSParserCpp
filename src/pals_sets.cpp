@@ -130,7 +130,10 @@ static bool read_set_operand(const ryml::Tree& t, size_t ele,
         if (ctx.rejects(node)) return false;
         bool was_expr = false;
         std::string body = strip_expr_wrapper(val_str(t, node), was_expr);
+        size_t outer = ctx.walk->holder;
+        ctx.walk->holder = ele;  // what a `SELF` in a deferred value names
         EvalOutcome r = eval_expression(body, ctx.resolve, ctx.species);
+        ctx.walk->holder = outer;
         if (!r.ok) return false;
         out = r.value;
         return true;
@@ -209,12 +212,11 @@ static void execute_set(ryml::Tree& t, const SetCommand& cmd,
     // A delayed value (s:set) is written as the expression itself, so it is
     // evaluated with the other delayed expressions. It may not use
     // `PARAMETER`: the parameter would then be defined by itself, an endless
-    // evaluation loop. `SELF` names the element the set is acting on, which a
-    // stored expression has no way to spell, so such a value is evaluated now.
+    // evaluation loop. It may use `SELF`, which each evaluation matches to the
+    // element holding the expression (WalkPoint::holder).
     bool was_delayed = false;
     std::string delayed_body = strip_expr_wrapper(cmd.value, was_delayed);
     if (was_delayed) {
-        bool uses_self = false;
         for (const std::string& id : expression_identifiers(delayed_body)) {
             if (id == "PARAMETER") {
                 add_problem(problems,
@@ -222,14 +224,6 @@ static void execute_set(ryml::Tree& t, const SetCommand& cmd,
                                    "(the parameter would be defined by itself)");
                 return;
             }
-            if (id == "SELF") uses_self = true;
-        }
-        if (uses_self) {
-            add_problem(problems,
-                        what + ": a delayed value using SELF is evaluated once, "
-                               "as an immediate expression",
-                        cmd.param, Severity::Warning, Origin::Unspecified);
-            was_delayed = false;
         }
     }
 
@@ -342,6 +336,91 @@ static void execute_set(ryml::Tree& t, const SetCommand& cmd,
         // whatever the first bookkeeper pass derived from that.
         nullify_family(t, ele, tg.path, prov);
     }
+}
+
+// The value node of the controller variable a `set` target names
+// (`controller>variable`, s:controller), among the controllers of `scope`;
+// ryml::NONE when the target is not one. `ctrl` is the controller's node.
+static size_t controller_variable_target(const ryml::Tree& t,
+                                         const std::vector<size_t>& scope,
+                                         const std::string& param,
+                                         size_t& ctrl) {
+    ctrl = ryml::NONE;
+    size_t gt = param.find('>');
+    if (gt == std::string::npos || gt == 0) return ryml::NONE;
+    std::string cname = param.substr(0, gt), var = param.substr(gt + 1);
+    if (var.empty() || var.find_first_of(">.*") != std::string::npos)
+        return ryml::NONE;
+    for (size_t entry : scope) {
+        size_t c = entry_content(t, entry);
+        if (c == ryml::NONE || !is_controller(t, c) || key_str(t, c) != cname)
+            continue;
+        ctrl = c;
+        size_t found = ryml::NONE;
+        for_each_pair(t, t.find_child(c, ryml::to_csubstr("variables")),
+                      [&](size_t kv) {
+                          if (found == ryml::NONE && t.has_key(kv) &&
+                              key_str(t, kv) == var)
+                              found = kv;
+                      });
+        return found;
+    }
+    return ryml::NONE;
+}
+
+// A `set` of a controller variable (s:controller) replaces its initial value.
+// The initial value is an immediate expression, so the set value must be one
+// too; `PARAMETER` is the initial value being replaced.
+static void execute_controller_variable_set(ryml::Tree& t,
+                                            const SetCommand& cmd,
+                                            size_t var_node,
+                                            const EvalContext& ctx,
+                                            Provenance& prov,
+                                            ProblemList& problems) {
+    if (ctx.rejects(cmd.value_node)) return;
+    std::string what = "set '" + cmd.param + "'";
+    bool was_delayed = false;
+    std::string body = strip_expr_wrapper(cmd.value, was_delayed);
+    if (was_delayed) {
+        add_problem(problems, what + ": the value of a controller variable is "
+                                     "an immediate expression and may not be "
+                                     "wrapped in expr(...)");
+        return;
+    }
+    SymbolLookup scoped = [&](const std::string& name, double& out) -> bool {
+        if (name == "PARAMETER") {
+            std::string cur = val_str(t, var_node);
+            if (cur.find_first_not_of(" \t") == std::string::npos ||
+                t.val_is_null(var_node)) {
+                out = 0.0;  // an omitted initial value is zero
+                return true;
+            }
+            EvalOutcome p = eval_expression(cur, ctx.resolve, ctx.species);
+            if (p.ok) out = p.value;
+            return p.ok;
+        }
+        return ctx.resolve ? ctx.resolve(name, out) : false;
+    };
+    ctx.walk->move_to(cmd.value_node);
+    ctx.walk->user = what;
+    EvalOutcome r = eval_expression(body, scoped, ctx.species);
+    std::string hidden = ctx.walk->hidden;
+    ctx.walk->move_to(ryml::NONE);
+    if (!r.ok && !hidden.empty()) {
+        add_problem(problems, what + ": '" + hidden +
+                                  "' is not yet defined where this expression "
+                                  "is evaluated: " + cmd.value);
+        ctx.mark_rejected(cmd.value_node);
+        return;
+    }
+    if (!r.ok) {
+        std::string msg = what + ": could not evaluate value: " + cmd.value;
+        if (!r.error.empty()) msg += " -- " + r.error;
+        add_problem(problems, msg);
+        return;
+    }
+    t.set_val(var_node, t.to_arena(ryml::to_csubstr(format_double(r.value))));
+    link_to_writer(var_node, cmd.value_node, prov);
 }
 
 // Read a `set` node into a SetCommand. Returns false (with a problem recorded)
@@ -571,11 +650,21 @@ void run_facility_list(ryml::Tree& t, const std::vector<size_t>& entries,
         }
         settle_girders();
         for (const SetCommand& cmd : cmds) {
-            execute_set(t, cmd,
-                        match_definition_parameters(t, defined, cmd.param,
-                                                    girders),
-                        true,
-                        ctx, prov, problems);
+            size_t ctrl = ryml::NONE;
+            size_t var = controller_variable_target(t, defined, cmd.param, ctrl);
+            if (var != ryml::NONE)
+                execute_controller_variable_set(t, cmd, var, ctx, prov,
+                                                problems);
+            else if (ctrl != ryml::NONE)
+                add_problem(problems, "set '" + cmd.param + "': controller '" +
+                                          key_str(t, ctrl) + "' has no such "
+                                          "variable");
+            else
+                execute_set(t, cmd,
+                            match_definition_parameters(t, defined, cmd.param,
+                                                        girders),
+                            true,
+                            ctx, prov, problems);
             // A fresh context after each set: it wrote to the tree the next
             // expression reads, so a memoized value from before it is stale.
             ctx = context();
@@ -602,6 +691,10 @@ void run_post_expansion_sets(ryml::Tree& t, size_t lat_node,
     // The girders stand outside the lattice but are as much a part of the
     // machine, and a set may move one.
     const std::vector<size_t> girders = girder_defs(t);
+    // A post_expansion set may set the variables of any controller, in
+    // either list.
+    std::vector<size_t> controllers = pals_list_entries(t, "facility");
+    for (size_t e : entries) controllers.push_back(e);
     SubstituteMode immediate;
     immediate.immediate_only = true;
     size_t seeds = 0;
@@ -616,11 +709,22 @@ void run_post_expansion_sets(ryml::Tree& t, size_t lat_node,
             continue;
         }
         for (const SetCommand& cmd : cmds) {
-            execute_set(t, cmd,
-                        match_element_parameters(t, lat_node, cmd.param,
-                                                 girders),
-                        false,
-                        context(), prov, problems, written);
+            size_t ctrl = ryml::NONE;
+            size_t var =
+                controller_variable_target(t, controllers, cmd.param, ctrl);
+            if (var != ryml::NONE)
+                execute_controller_variable_set(t, cmd, var, context(), prov,
+                                                problems);
+            else if (ctrl != ryml::NONE)
+                add_problem(problems, "set '" + cmd.param + "': controller '" +
+                                          key_str(t, ctrl) + "' has no such "
+                                          "variable");
+            else
+                execute_set(t, cmd,
+                            match_element_parameters(t, lat_node, cmd.param,
+                                                     girders),
+                            false,
+                            context(), prov, problems, written);
         }
     }
 }

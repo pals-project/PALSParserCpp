@@ -315,6 +315,17 @@ static std::vector<size_t> controller_order(const std::vector<Ctrl>& ctrls,
 // into the tree and each control expression's value beside it, as `value`.
 //
 // Each controller's `variables` are a symbol table scoped to that controller.
+// "A controller variable may not be used in any expression outside of its own
+// controller" (s:controller): another controller may control it, or a `set`
+// set it, but not read it. Thrown from a lookup, so the expression fails with
+// this as its reason.
+[[noreturn]] static void outside_use(const std::string& name,
+                                     const std::string& owner) {
+    throw LookupError{"'" + name + "' is a variable of controller '" + owner +
+                      "', and a controller variable may not be used in an "
+                      "expression outside its controller"};
+}
+
 // An initial value is an immediate expression and may use any variable,
 // constant or lattice parameter; a variable written with no value is zero.
 // Controllers are walked from the top of the hierarchy downwards, so a variable
@@ -323,7 +334,11 @@ static std::vector<size_t> controller_order(const std::vector<Ctrl>& ctrls,
 static void evaluate_in_order(ryml::Tree& t, size_t lat_node, Controllers& cs,
                               const std::vector<size_t>& order,
                               const EvalContext& global,
+                              const Provenance& prov,
                               ProblemList& problems) {
+    // The `set`s, by the value node they wrote from, so a driven variable a
+    // set wrote can be reported.
+    const std::map<size_t, std::string> set_sources = set_value_sources(t, prov);
     std::vector<Ctrl>& ctrls = cs.ctrls;
     std::vector<CtrlVar>& vars = cs.vars;
 
@@ -375,6 +390,8 @@ static void evaluate_in_order(ryml::Tree& t, size_t lat_node, Controllers& cs,
         SymbolLookup lookup = [&, ci](const std::string& name,
                                       double& out) -> bool {
             size_t vj = cs.var_named(ci, name);
+            if (vj != SIZE_MAX && vars[vj].ctrl != ci)
+                outside_use(name, ctrls[vars[vj].ctrl].name);
             if (vj != SIZE_MAX) {
                 auto d = abs_driven.find(vj);
                 if (d != abs_driven.end())
@@ -418,6 +435,7 @@ static void evaluate_in_order(ryml::Tree& t, size_t lat_node, Controllers& cs,
             if (gt != std::string::npos) {
                 auto ct = cs.by_name.find(name.substr(0, gt));
                 if (ct != cs.by_name.end()) {
+                    if (ct->second != ci) outside_use(name, ct->first);
                     auto v = locals[ct->second].find(name.substr(gt + 1));
                     if (v == locals[ct->second].end()) return false;
                     out = v->second;
@@ -438,12 +456,23 @@ static void evaluate_in_order(ryml::Tree& t, size_t lat_node, Controllers& cs,
         for (size_t vi : c.vars) {
             CtrlVar& v = vars[vi];
             if (v.driven) {
+                // As for a lattice parameter (s:set), setting a variable an
+                // ABSOLUTE controller drives is an error: the driving value
+                // replaces what the set wrote.
+                auto p = prov.find(v.node);
+                if (p != prov.end()) {
+                    auto s = set_sources.find(p->second);
+                    if (s != set_sources.end())
+                        add_problem(problems,
+                                    "set '" + s->second + "': " + c.name + ">" +
+                                        v.name + " is controlled by an "
+                                        "ABSOLUTE controller");
+                }
                 locals[ci][v.name] = v.driven_value;
                 set_scalar_num(t, v.node, v.driven_value);
                 v.done = true;
                 continue;
             }
-            global.walk->move_to(ryml::NONE);  // an evaluation of its own
             global.walk->user = "controller '" + c.name + "' variable '" +
                                 v.name + "'";
             EvalOutcome r = init_value(vi);
@@ -469,7 +498,6 @@ static void evaluate_in_order(ryml::Tree& t, size_t lat_node, Controllers& cs,
         for (CtrlControl& cc : c.controls) {
             bool was_expr = false;
             std::string body = strip_expr_wrapper(cc.text, was_expr);
-            global.walk->move_to(ryml::NONE);  // an evaluation of its own
             EvalOutcome r = eval_expression(body, res, global.species);
             // The `expression` keeps its text -- it is what the controller
             // does when its variables change -- and the number it gives now
@@ -763,7 +791,7 @@ void evaluate_controllers(ryml::Tree& t, size_t lat_node,
     if (cs.ctrls.empty()) return;
 
     std::vector<size_t> order = controller_order(cs.ctrls, problems);
-    evaluate_in_order(t, lat_node, cs, order, global, problems);
+    evaluate_in_order(t, lat_node, cs, order, global, prov, problems);
     if (lat_node == ryml::NONE) return;
 
     TargetMap targets = gather_targets(t, lat_node, cs, order, problems);

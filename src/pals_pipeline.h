@@ -118,11 +118,6 @@ using NodeMark = std::function<void(size_t)>;
 // defined, however it is reached: the resolver fails on it and names it in
 // `hidden`. `at` is ryml::NONE outside the walks, where everything is defined.
 //
-// `evaluation` counts the evaluations started, in the walks or after them. A
-// deferred value is evaluated afresh for each, so a random() in it draws once
-// for each parameter value it ends up setting (s:random.seed), however many
-// deferred expressions it is reached through.
-//
 // `user`, when set, names the immediate expression being evaluated: each
 // element parameter the resolver reaches for it, directly or through the
 // deferred expressions it evaluates, is logged (log_immediate_use), so a use
@@ -131,15 +126,22 @@ using NodeMark = std::function<void(size_t)>;
 struct WalkPoint {
     size_t at = ryml::NONE;
     std::string hidden;  // the first name found not yet defined
-    unsigned long evaluation = 0;
     std::string user;
+    // The element holding the value being evaluated: what `SELF` names in a
+    // deferred `set` value stored on it (s:set). ryml::NONE when the value is
+    // not an element parameter.
+    size_t holder = ryml::NONE;
     void move_to(size_t node) {
         at = node;
         hidden.clear();
         user.clear();
-        ++evaluation;
     }
 };
+
+// The element a parameter value node belongs to: the keyed map that is an
+// entry of a list (a facility definition, or an element of a line), reached
+// from `node` through maps only. ryml::NONE when there is none.
+size_t holding_element(const ryml::Tree& t, size_t node);
 
 // An element parameter (`element>group. ... .param`) an immediate expression
 // used, and the expression that used it, for the report.

@@ -122,34 +122,6 @@ TEST_CASE("a gap in this library is not blamed on the document",
     free_all(lat);
 }
 
-TEST_CASE("a gap in the standard is blamed on neither side", "[problems]") {
-    // A delayed value is stored as an expression, and the standard gives a
-    // stored expression no way to spell `SELF`, so there is nothing for the
-    // author to fix and nothing for this library to implement. The value is
-    // still written, evaluated once, hence WARNING.
-    struct lattices lat = expand_PALS_string(
-        facility_file("    - Q1:\n"
-                      "        kind: Quadrupole\n"
-                      "        length: 0.5\n"
-                      "        MagneticMultipoleP:\n"
-                      "          Kn1L: 0.4\n"
-                      "    - set:\n"
-                      "        parameter: Q1>MagneticMultipoleP.Kn1L\n"
-                      "        value: expr(2*SELF>length)\n"
-                      "    - main:\n"
-                      "        kind: BeamLine\n"
-                      "        line:\n" +
-                      std::string(BEGIN_ENTRY) + "          - Q1\n")
-            .c_str(),
-        nullptr);
-
-    struct problem p = find(lat, "a delayed value using SELF is evaluated once");
-    REQUIRE(p.origin == PROBLEM_UNSPECIFIED);
-    REQUIRE(p.severity == PROBLEM_WARNING);
-
-    free_all(lat);
-}
-
 TEST_CASE("every problem carries readable strings, never null", "[problems]") {
     // `path` is empty rather than null when a problem is not tied to one spot,
     // so a caller can read both fields without a null check. A document with

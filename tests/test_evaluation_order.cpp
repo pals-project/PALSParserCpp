@@ -851,3 +851,27 @@ TEST_CASE("each deferred parameter a deferred random value sets gets its own "
     REQUIRE(param(lat.full_expanded, "twice", nullptr, "length") != 1.0);
     free_all(lat);
 }
+
+TEST_CASE("a reference to a deferred parameter gives the value it has",
+          "[expr][lattices][lazy][random]") {
+    // s:random.seed: q2 refers to q1's Kn1L, so it gets q1's number rather
+    // than a draw of its own -- whichever of the two comes first in the line.
+    const std::string defs =
+        "    - q1:\n"
+        "        kind: Quadrupole\n"
+        "        MagneticMultipoleP: {Kn1L: expr(random())}\n"
+        "    - q2:\n"
+        "        kind: Quadrupole\n"
+        "        MagneticMultipoleP: {Kn1L: expr(q1>MagneticMultipoleP.Kn1L)}\n";
+    for (const char* line : {"          - q1\n          - q2\n",
+                             "          - q2\n          - q1\n"}) {
+        INFO(line);
+        struct lattices lat = expand_PALS_string(file(defs, line).c_str(),
+                                                 nullptr);
+        INFO(joined(lat));
+        REQUIRE(lat.problems.count == 0);
+        REQUIRE(param(lat.full_expanded, "q1", "MagneticMultipoleP", "Kn1L") ==
+                param(lat.full_expanded, "q2", "MagneticMultipoleP", "Kn1L"));
+        free_all(lat);
+    }
+}

@@ -163,6 +163,12 @@ struct EvalContext {
     NodeTest rejected;
     NodeMark reject;
     std::shared_ptr<WalkPoint> walk = std::make_shared<WalkPoint>();
+    // Outside the walks, the value each deferred element parameter has been
+    // evaluated to, by value node. A reference to an element parameter gives
+    // the value that parameter has (s:random.seed): the parameter and every
+    // reference to it share one evaluation, whichever comes first.
+    std::shared_ptr<std::map<size_t, double>> settled =
+        std::make_shared<std::map<size_t, double>>();
     bool rejects(size_t node) const { return rejected && rejected(node); }
     void mark_rejected(size_t node) const {
         if (reject) reject(node);

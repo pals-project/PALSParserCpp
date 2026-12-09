@@ -441,22 +441,16 @@ TEST_CASE("a variable with no value defaults to zero",
     free_all(lat);
 }
 
-TEST_CASE("controller expressions may use lattice parameters and other "
-          "controllers' variables",
+TEST_CASE("a control expression may use lattice parameters",
           "[expr][lattices][controller]") {
-    // s:controller no longer restricts what an initial value or a control
-    // expression may reference: an initial value may use another controller's
-    // variable (`ps1>cur`) and a control expression a lattice parameter.
+    // s:controller no longer restricts a control expression to the
+    // controller's variables: it may use a lattice parameter.
     const std::string doc =
         lattice_with(
-                     "    - ps1:\n"
-                     "        kind: Controller\n"
-                     "        variables:\n"
-                     "          cur: 0.5\n"
                      "    - ps2:\n"
                      "        kind: Controller\n"
                      "        variables:\n"
-                     "          derived: ps1>cur * 2\n"
+                     "          derived: 0.5 * 2\n"
                      "        controls:\n"
                      "          - parameter: Q1>MagneticMultipoleP.Kn1L\n"
                      "            expression: Q1>length + derived\n",
@@ -473,6 +467,92 @@ TEST_CASE("controller expressions may use lattice parameters and other "
                                  "Kn1L"),
                   1.5));
 
+    free_all(lat);
+}
+
+TEST_CASE("a controller variable may not be used outside its controller",
+          "[expr][lattices][controller][problems]") {
+    // s:controller: another controller may control a controller variable,
+    // but no expression outside its controller may use it.
+    struct Case {
+        const char* where;
+        std::string defs;
+        std::string body;
+    };
+    const std::string ps1 = "    - ps1:\n"
+                            "        kind: Controller\n"
+                            "        variables:\n"
+                            "          cur: 0.5\n";
+    const std::string q1 = "                - Q1:\n"
+                           "                    kind: Quadrupole\n"
+                           "                    MagneticMultipoleP:\n"
+                           "                      Kn1L: 0.0\n";
+    const Case cases[] = {
+        {"an initial value",
+         ps1 + "    - ps2:\n"
+               "        kind: Controller\n"
+               "        variables:\n"
+               "          derived: ps1>cur * 2\n"
+               "        controls:\n"
+               "          - parameter: Q1>MagneticMultipoleP.Kn1L\n"
+               "            expression: derived\n",
+         q1},
+        {"a control expression",
+         ps1 + "    - ps2:\n"
+               "        kind: Controller\n"
+               "        controls:\n"
+               "          - parameter: Q1>MagneticMultipoleP.Kn1L\n"
+               "            expression: 2 * ps1>cur\n",
+         q1},
+        {"an element parameter",
+         ps1,
+         "                - Q1:\n"
+         "                    kind: Quadrupole\n"
+         "                    MagneticMultipoleP:\n"
+         "                      Kn1L: expr(2 * ps1>cur)\n"},
+    };
+    for (const Case& c : cases) {
+        DYNAMIC_SECTION(c.where) {
+            const std::string doc = lattice_with(c.defs, c.body);
+            struct lattices lat = expand_PALS_string(doc.c_str(), nullptr);
+            INFO(joined(lat));
+            REQUIRE(any_contains(problem_messages(lat),
+                                 "'ps1>cur' is a variable of controller "
+                                 "'ps1', and a controller variable may not be "
+                                 "used in an expression outside its "
+                                 "controller"));
+            free_all(lat);
+        }
+    }
+}
+
+TEST_CASE("another controller may control a controller variable",
+          "[expr][lattices][controller]") {
+    // The other way round is allowed: ps2 drives ps1's `cur`, and ps1 uses
+    // it by its plain name.
+    const std::string doc =
+        lattice_with("    - ps1:\n"
+                     "        kind: Controller\n"
+                     "        variables:\n"
+                     "          cur: 0.5\n"
+                     "        controls:\n"
+                     "          - parameter: Q1>MagneticMultipoleP.Kn1L\n"
+                     "            expression: 2 * cur\n"
+                     "    - ps2:\n"
+                     "        kind: Controller\n"
+                     "        controls:\n"
+                     "          - parameter: ps1>cur\n"
+                     "            expression: 0.25\n",
+                     "                - Q1:\n"
+                     "                    kind: Quadrupole\n"
+                     "                    MagneticMultipoleP:\n"
+                     "                      Kn1L: 0.0\n");
+    struct lattices lat = expand_PALS_string(doc.c_str(), nullptr);
+    INFO(joined(lat));
+    REQUIRE(lat.problems.count == 0);
+    REQUIRE(close(expanded_param(lat.full_expanded, "Q1", "MagneticMultipoleP",
+                                 "Kn1L"),
+                  0.5));
     free_all(lat);
 }
 
@@ -930,4 +1010,69 @@ TEST_CASE("a control matching several parameters draws anew for each",
     }
     REQUIRE(seen.size() == 3);
     free_all(lat);
+}
+
+TEST_CASE("a set replaces a controller variable's initial value",
+          "[expr][lattices][controller][set]") {
+    // s:controller: a controller variable may be set, in either list. The
+    // post_expansion set comes last, so cur ends at 0.125 and Kn1L at 0.25.
+    const std::string ps1 = "    - ps1:\n"
+                            "        kind: Controller\n"
+                            "        variables:\n"
+                            "          - cur: 0.5\n"
+                            "        controls:\n"
+                            "          - parameter: Q1>MagneticMultipoleP.Kn1L\n"
+                            "            expression: 2 * cur\n";
+    const std::string q1 = "                - Q1:\n"
+                           "                    kind: Quadrupole\n"
+                           "                    MagneticMultipoleP:\n"
+                           "                      Kn1L: 0.0\n";
+    SECTION("in both lists") {
+        const std::string doc =
+            lattice_with(ps1 + "    - set:\n"
+                               "        parameter: ps1>cur\n"
+                               "        value: PARAMETER / 2\n",
+                         q1) +
+            "  post_expansion:\n"
+            "    - set:\n"
+            "        parameter: ps1>cur\n"
+            "        value: PARAMETER / 2\n";
+        struct lattices lat = expand_PALS_string(doc.c_str(), nullptr);
+        INFO(joined(lat));
+        REQUIRE(lat.problems.count == 0);
+        REQUIRE(close(expanded_param(lat.full_expanded, "Q1",
+                                     "MagneticMultipoleP", "Kn1L"),
+                      0.25));
+        free_all(lat);
+    }
+    SECTION("but not with a deferred value") {
+        const std::string doc =
+            lattice_with(ps1 + "    - set:\n"
+                               "        parameter: ps1>cur\n"
+                               "        value: expr(0.3)\n",
+                         q1);
+        struct lattices lat = expand_PALS_string(doc.c_str(), nullptr);
+        REQUIRE(any_contains(problem_messages(lat),
+                             "set 'ps1>cur': the value of a controller "
+                             "variable is an immediate expression"));
+        free_all(lat);
+    }
+    SECTION("but not one an ABSOLUTE controller drives") {
+        const std::string doc =
+            lattice_with(ps1 + "    - top:\n"
+                               "        kind: Controller\n"
+                               "        controls:\n"
+                               "          - parameter: ps1>cur\n"
+                               "            expression: 0.1\n"
+                               "    - set:\n"
+                               "        parameter: ps1>cur\n"
+                               "        value: 0.3\n",
+                         q1);
+        struct lattices lat = expand_PALS_string(doc.c_str(), nullptr);
+        INFO(joined(lat));
+        REQUIRE(any_contains(problem_messages(lat),
+                             "set 'ps1>cur': ps1>cur is controlled by an "
+                             "ABSOLUTE controller"));
+        free_all(lat);
+    }
 }

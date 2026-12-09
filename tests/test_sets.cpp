@@ -1054,11 +1054,6 @@ TEST_CASE("malformed sets are reported", "[expr][lattices][set][problems]") {
          "        parameter: q1>length\n"
          "        value: 2 * nonesuch\n",
          "could not evaluate value: 2 * nonesuch"},
-        {"    - set:\n"
-         "        parameter: q1>length\n"
-         "        value: expr(2 * SELF>MagneticMultipoleP.Kn1)\n",
-         "a delayed value using SELF is evaluated once, as an immediate "
-         "expression"},
     };
     for (const Case& c : cases) {
         INFO(c.set);
@@ -1458,30 +1453,60 @@ TEST_CASE("an immediate expression may use a RELATIVE-controlled parameter",
 TEST_CASE("an initial value may not use an ABSOLUTE-driven controller "
           "variable",
           "[controller][problems]") {
+    // `k` would read the initial value of `cur`, which `top` replaces.
     const std::string doc = absolute_controlled_q1(
         "    - ps2:\n"
         "        kind: Controller\n"
-        "        variables: [{cur: 0.1}]\n"
+        "        variables: [{cur: 0.1}, {k: 2*cur}]\n"
         "        controls:\n"
         "          - parameter: q2>MagneticMultipoleP.Kn1L\n"
-        "            expression: cur\n"
+        "            expression: cur + k\n"
         "    - top:\n"
         "        kind: Controller\n"
         "        controls:\n"
         "          - parameter: ps2>cur\n"
-        "            expression: 0.3\n"
-        "    - ps3:\n"
-        "        kind: Controller\n"
-        "        variables: [{k: 2*ps2>cur}]\n"
-        "        controls:\n"
-        "          - parameter: q2>MagneticMultipoleP.Kn2L\n"
-        "            expression: k\n");
+        "            expression: 0.3\n");
     struct lattices lat = expand_PALS_string(doc.c_str(), nullptr);
     std::vector<std::string> msgs = problem_messages(lat);
     INFO(joined(lat));
     REQUIRE(msgs.size() == 1);
-    REQUIRE(any_contains(msgs, "controller 'ps3' variable 'k': its initial "
+    REQUIRE(any_contains(msgs, "controller 'ps2' variable 'k': its initial "
                                "value uses 'ps2>cur', which is controlled by "
                                "an ABSOLUTE controller"));
+    free_all(lat);
+}
+
+TEST_CASE("a deferred set value matches SELF at each evaluation",
+          "[expr][lattices][set]") {
+    // s:set: `SELF` is the element holding the expression, matched each time
+    // it is evaluated -- so each copy in the expanded lattice uses its own
+    // length, and a later change of the length is followed.
+    const std::string doc = facility_file(
+        "    - q1:\n"
+        "        kind: Quadrupole\n"
+        "        length: 0.5\n"
+        "    - set:\n"
+        "        parameter: q1>MagneticMultipoleP.Kn1L\n"
+        "        value: expr(2*SELF>length)\n"
+        "    - main:\n"
+        "        kind: BeamLine\n"
+        "        line:\n" +
+            std::string(BEGIN_ENTRY) +
+            "          - q1\n"
+            "          - q1:\n"
+            "              length: 0.25\n",
+        "main",
+        "    - set:\n"
+        "        parameter: q1>length\n"
+        "        value: PARAMETER + 0.25\n");
+    struct lattices lat = expand_PALS_string(doc.c_str(), nullptr);
+    INFO(joined(lat));
+    REQUIRE(lat.problems.count == 0);
+    REQUIRE(close(nth_param(lat.full_expanded, "q1", 0, "MagneticMultipoleP",
+                            "Kn1L"),
+                  1.5));  // 2 * (0.5 + 0.25)
+    REQUIRE(close(nth_param(lat.full_expanded, "q1", 1, "MagneticMultipoleP",
+                            "Kn1L"),
+                  1.0));  // 2 * (0.25 + 0.25)
     free_all(lat);
 }

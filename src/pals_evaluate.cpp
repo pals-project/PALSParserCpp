@@ -851,9 +851,80 @@ static void check_facility_references(const ryml::Tree& t,
     walk(fac);
 }
 
+// "Random number functions may only be used in immediate expressions"
+// (s:random.seed): not in an `expr(...)` value -- an element parameter, a
+// variable, a `set` value -- nor in a controller `expression`, which is
+// deferred however it is written.
+static void check_deferred_random(const ryml::Tree& t, ProblemList& problems) {
+    auto uses_random = [](const std::string& body) -> std::string {
+        for (const std::string& id : expression_identifiers(body))
+            if (id == "random" || id == "random_gauss") return id;
+        return "";
+    };
+    auto report = [&](const std::string& where, const std::string& fn,
+                      const std::string& text) {
+        add_problem(problems, where + ": the random number function " + fn +
+                                  "() may not be used in a deferred "
+                                  "expression: " + text,
+                    where);
+    };
+    std::function<void(size_t)> walk = [&](size_t n) {
+        if (is_controller(t, n)) {
+            size_t controls = t.find_child(n, ryml::to_csubstr("controls"));
+            if (controls == ryml::NONE) return;
+            for (size_t e = t.first_child(controls); e != ryml::NONE;
+                 e = t.next_sibling(e)) {
+                size_t x = t.find_child(e, ryml::to_csubstr("expression"));
+                if (x == ryml::NONE || !t.has_val(x)) continue;
+                bool was_expr = false;
+                std::string text = val_str(t, x);
+                std::string fn = uses_random(strip_expr_wrapper(text, was_expr));
+                if (!fn.empty())
+                    report("controller '" + key_str(t, n) + "' expression", fn,
+                           text);
+            }
+            return;
+        }
+        if (t.has_val(n) && !holds_non_expression(t, n)) {
+            bool was_expr = false;
+            std::string text = val_str(t, n);
+            std::string body = strip_expr_wrapper(text, was_expr);
+            std::string fn = was_expr ? uses_random(body) : "";
+            if (!fn.empty()) {
+                size_t p = t.parent(n);
+                std::string where;
+                if (t.has_key(n) && key_str(t, n) == "value" && p != ryml::NONE &&
+                    t.has_child(p, ryml::to_csubstr("parameter"))) {
+                    where = "set '" + child_val_str(t, p, "parameter") + "'";
+                } else {
+                    size_t ele = holding_element(t, n);
+                    if (ele == ryml::NONE) {
+                        where = short_location(t, n);
+                    } else {
+                        // element>group.param, the way a reference names it.
+                        std::string path;
+                        for (size_t a = n; a != ele && a != ryml::NONE;
+                             a = t.parent(a))
+                            if (t.has_key(a))
+                                path = key_str(t, a) +
+                                       (path.empty() ? "" : "." + path);
+                        where = key_str(t, ele) + ">" + path;
+                    }
+                }
+                report(where, fn, text);
+            }
+        }
+        for (size_t c = t.first_child(n); c != ryml::NONE; c = t.next_sibling(c))
+            walk(c);
+    };
+    for (const char* list : {"facility", "post_expansion"})
+        for (size_t e : pals_list_entries(t, list)) walk(e);
+}
+
 void check_definitions(const ryml::Tree& t, ProblemList& problems) {
     check_definition_form(t, t.root_id(), problems);
     check_facility_references(t, problems);
+    check_deferred_random(t, problems);
 
     std::map<std::string, std::string> defs;
     std::vector<std::pair<std::string, std::string>> all;

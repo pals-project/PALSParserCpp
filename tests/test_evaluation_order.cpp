@@ -800,78 +800,71 @@ TEST_CASE("a deferred value is evaluated against the lattice as it stands",
     free_all(lat);
 }
 
-TEST_CASE("a deferred random value draws once for each use",
-          "[expr][lattices][lazy][random]") {
-    // `a` and `b` each evaluate var_r, so each gets its own draw; and each
-    // occurrence of var_r is a use of its own, so `twice` draws twice
-    // (s:random.seed).
-    const std::string doc =
-        file("    - variables: [{var_r: expr(random())}]\n"
-             "    - a: {kind: Drift, length: 1 + var_r}\n"
-             "    - b: {kind: Drift, length: 1 + var_r}\n"
-             "    - twice: {kind: Drift, length: 1 + var_r - var_r}\n",
-             "          - a\n"
-             "          - b\n"
-             "          - twice\n");
-    struct lattices lat = expand_PALS_string(doc.c_str(), nullptr);
-    INFO(joined(lat));
-    REQUIRE(lat.problems.count == 0);
-    REQUIRE(param(lat.full_expanded, "a", nullptr, "length") !=
-            param(lat.full_expanded, "b", nullptr, "length"));
-    REQUIRE(param(lat.full_expanded, "twice", nullptr, "length") != 1.0);
-    free_all(lat);
-}
-
-TEST_CASE("each deferred parameter a deferred random value sets gets its own "
-          "draw",
-          "[expr][lattices][lazy][random]") {
-    // Evaluated at the end of expansion, not by the walk. `a` and `b` reach
-    // var_r directly, `c` and `d` through `w`: every parameter value draws
-    // anew (s:random.seed), and so does each occurrence of a name in one
-    // expression: `twice` reaches var_r twice, through w and directly.
-    const std::string doc =
-        file("    - variables: [{var_r: expr(random())}, {w: expr(var_r)}]\n"
-             "    - a: {kind: Drift, length: expr(1 + var_r)}\n"
-             "    - b: {kind: Drift, length: expr(1 + var_r)}\n"
-             "    - c: {kind: Drift, length: expr(1 + w)}\n"
-             "    - d: {kind: Drift, length: expr(1 + w)}\n"
-             "    - twice: {kind: Drift, length: expr(1 + w - var_r)}\n",
-             "          - a\n"
-             "          - b\n"
-             "          - c\n"
-             "          - d\n"
-             "          - twice\n");
-    struct lattices lat = expand_PALS_string(doc.c_str(), nullptr);
-    INFO(joined(lat));
-    REQUIRE(lat.problems.count == 0);
-    std::set<double> seen;
-    for (const char* e : {"a", "b", "c", "d"})
-        seen.insert(param(lat.full_expanded, e, nullptr, "length"));
-    REQUIRE(seen.size() == 4);
-    REQUIRE(param(lat.full_expanded, "twice", nullptr, "length") != 1.0);
-    free_all(lat);
-}
-
-TEST_CASE("a reference to a deferred parameter gives the value it has",
-          "[expr][lattices][lazy][random]") {
-    // s:random.seed: q2 refers to q1's Kn1L, so it gets q1's number rather
-    // than a draw of its own -- whichever of the two comes first in the line.
-    const std::string defs =
-        "    - q1:\n"
-        "        kind: Quadrupole\n"
-        "        MagneticMultipoleP: {Kn1L: expr(random())}\n"
-        "    - q2:\n"
-        "        kind: Quadrupole\n"
-        "        MagneticMultipoleP: {Kn1L: expr(q1>MagneticMultipoleP.Kn1L)}\n";
-    for (const char* line : {"          - q1\n          - q2\n",
-                             "          - q2\n          - q1\n"}) {
-        INFO(line);
-        struct lattices lat = expand_PALS_string(file(defs, line).c_str(),
-                                                 nullptr);
-        INFO(joined(lat));
-        REQUIRE(lat.problems.count == 0);
-        REQUIRE(param(lat.full_expanded, "q1", "MagneticMultipoleP", "Kn1L") ==
-                param(lat.full_expanded, "q2", "MagneticMultipoleP", "Kn1L"));
-        free_all(lat);
+TEST_CASE("a random number function in a deferred expression is an error",
+          "[expr][lattices][random][problems]") {
+    // s:random.seed: random number functions may only be used in immediate
+    // expressions -- not in an expr(...) value, a deferred set value, or a
+    // controller expression, which is deferred however it is written.
+    struct Case {
+        const char* where;
+        std::string defs;
+        std::string post;
+        const char* message;
+    };
+    const Case cases[] = {
+        {"an element parameter",
+         "    - d1: {kind: Drift, length: expr(1 + random())}\n", "",
+         "d1>length: the random number function random() may not be used in "
+         "a deferred expression: expr(1 + random())"},
+        {"a variable",
+         "    - variables: [{v: expr(random_gauss())}]\n"
+         "    - d1: {kind: Drift, length: 1}\n",
+         "", "the random number function random_gauss() may not be used"},
+        {"a set value", "    - d1: {kind: Drift, length: 1}\n",
+         "    - set:\n"
+         "        parameter: d1>length\n"
+         "        value: expr(1 + random())\n",
+         "set 'd1>length': the random number function random() may not be "
+         "used in a deferred expression"},
+        {"a controller expression",
+         "    - d1: {kind: Drift, length: 1}\n"
+         "    - knob:\n"
+         "        kind: Controller\n"
+         "        controls:\n"
+         "          - parameter: d1>length\n"
+         "            expression: 1 + random()\n",
+         "", "controller 'knob' expression: the random number function "
+             "random() may not be used"},
+    };
+    for (const Case& c : cases) {
+        DYNAMIC_SECTION(c.where) {
+            const std::string doc = file(c.defs, "          - d1\n", c.post);
+            struct lattices lat = expand_PALS_string(doc.c_str(), nullptr);
+            INFO(joined(lat));
+            bool found = false;
+            for (size_t i = 0; i < lat.problems.count; ++i)
+                if (std::string(lat.problems.items[i].message)
+                        .find(c.message) != std::string::npos)
+                    found = true;
+            REQUIRE(found);
+            free_all(lat);
+        }
     }
+}
+
+TEST_CASE("a deferred expression may use a variable drawn immediately",
+          "[expr][lattices][random]") {
+    // The variable keeps the number it drew, so both elements see the same.
+    const std::string doc = file(
+        "    - variables: [{err: 1e-4 * random_gauss()}]\n"
+        "    - a: {kind: Drift, length: expr(1 + err)}\n"
+        "    - b: {kind: Drift, length: expr(1 + err)}\n",
+        "          - a\n"
+        "          - b\n");
+    struct lattices lat = expand_PALS_string(doc.c_str(), nullptr);
+    INFO(joined(lat));
+    REQUIRE(lat.problems.count == 0);
+    REQUIRE(param(lat.full_expanded, "a", nullptr, "length") ==
+            param(lat.full_expanded, "b", nullptr, "length"));
+    free_all(lat);
 }

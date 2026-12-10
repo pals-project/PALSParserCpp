@@ -683,6 +683,51 @@ TEST_CASE("constants and variables may not be redefined or circular",
                        ""));
         REQUIRE(any_contains(x.lat, "'v1' is defined more than once"));
     }
+    SECTION("identical deferred expressions agree") {
+        Expanded x(doc("    - variables:\n"
+                       "        - c: 1\n"
+                       "        - v1: expr(2 * c)\n"
+                       "    - variables:\n"
+                       "        - v1: expr(2 * c)\n",
+                       ""));
+        REQUIRE(!any_contains(x.lat, "defined more than once"));
+    }
+    SECTION("different deferred expressions do not, even with equal values") {
+        Expanded x(doc("    - variables:\n"
+                       "        - c: 1\n"
+                       "        - d: 1\n"
+                       "        - v1: expr(c)\n"
+                       "    - variables:\n"
+                       "        - v1: expr(d)\n",
+                       ""));
+        REQUIRE(any_contains(x.lat, "'v1' is defined more than once with "
+                                    "different deferred expressions"));
+    }
+    SECTION("an immediate and a deferred definition never agree") {
+        Expanded x(doc("    - variables:\n"
+                       "        - v1: 2\n"
+                       "    - variables:\n"
+                       "        - v1: expr(2)\n",
+                       ""));
+        REQUIRE(any_contains(x.lat, "'v1' is defined more than once with "
+                                    "one immediate and one deferred"));
+    }
+    SECTION("an agreeing redefinition keeps the first value") {
+        // random() twice: identical, so they agree, and v keeps the first
+        // draw -- d1 and d2, on either side of the second definition, match.
+        Expanded x(doc("    - variables:\n"
+                       "        - v: random()\n"
+                       "    - d1: {kind: Drift, length: v}\n"
+                       "    - variables:\n"
+                       "        - v: random()\n"
+                       "    - d2: {kind: Drift, length: v}\n",
+                       "          - d1\n"
+                       "          - d2\n"));
+        REQUIRE(joined(x.lat) == "");
+        YAMLTreeHandle t = x.full();
+        REQUIRE(num_val(t, get_child_by_key(t, element(t, "d1"), "length")) ==
+                num_val(t, get_child_by_key(t, element(t, "d2"), "length")));
+    }
     SECTION("a circular definition") {
         Expanded x(doc("    - constants:\n"
                        "        - a: b + 1\n"

@@ -961,22 +961,33 @@ void check_definitions(const ryml::Tree& t, ProblemList& problems) {
         if (state[d.first] == 0) visit(d.first, stack);
     }
 
-    // Redefinitions to a different value.
+    // Redefinitions that do not agree (s:constants): two immediate definitions
+    // agree if their expressions are identical or give the same value; two
+    // deferred ones only if their expressions are identical; an immediate and
+    // a deferred one never.
     EvalContext ctx = make_expression_context(t);
     std::set<std::string> said;
     for (const auto& d : all) {
         const std::string& first = defs[d.first];
         if (d.second == first || said.count(d.first)) continue;
         bool w1 = false, w2 = false;
-        EvalOutcome a = eval_expression(strip_expr_wrapper(first, w1),
-                                        ctx.resolve, ctx.species);
-        EvalOutcome b = eval_expression(strip_expr_wrapper(d.second, w2),
-                                        ctx.resolve, ctx.species);
-        if (a.ok && b.ok && a.value == b.value) continue;
+        std::string b1 = strip_expr_wrapper(first, w1);
+        std::string b2 = strip_expr_wrapper(d.second, w2);
+        std::string why;
+        if (w1 != w2) {
+            why = "one immediate and one deferred";
+        } else if (w1) {
+            why = "different deferred expressions";
+        } else {
+            EvalOutcome a = eval_expression(b1, ctx.resolve, ctx.species);
+            EvalOutcome b = eval_expression(b2, ctx.resolve, ctx.species);
+            if (a.ok && b.ok && a.value == b.value) continue;
+            why = "different values";
+        }
         said.insert(d.first);
         add_problem(problems,
-                    "'" + d.first + "' is defined more than once with different "
-                    "values ('" + first + "' and '" + d.second + "')",
+                    "'" + d.first + "' is defined more than once with " + why +
+                        " ('" + first + "' and '" + d.second + "')",
                     d.first);
     }
 }

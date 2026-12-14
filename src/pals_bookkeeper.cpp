@@ -731,7 +731,7 @@ static const GroupDefault kGroupDefaults[] = {
     {"RFP", "cavity_type", "STANDING_WAVE"},
     {"RFP", "zero_phase", "ACCELERATING"},
     {"BendP", "ref_geometry", "ARC"},
-    {"BendP", "multipole_geometry", "FOLLOWS_REF_GEOMETRY"},
+    {"BendP", "field_geometry", "FOLLOWS_REF_GEOMETRY"},
     {"BendP", "Kn0_from_g_ref", "true"},
     {"ApertureP", "shape", "ELLIPTICAL"},
     {"ApertureP", "location", "ENTRANCE_END"},

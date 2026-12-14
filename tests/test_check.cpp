@@ -654,7 +654,7 @@ TEST_CASE("every documented enumerated value is accepted",
                            "        length: 1\n"
                            "        BendP:\n"
                            "          ref_geometry: CHORD\n"
-                           "          multipole_geometry: HORIZONTALLY_PURE\n"
+                           "          field_geometry: HORIZONTALLY_PURE\n"
                            "    - q1:\n"
                            "        kind: Quadrupole\n"
                            "        length: 1\n"

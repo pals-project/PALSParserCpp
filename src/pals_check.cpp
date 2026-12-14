@@ -63,9 +63,9 @@ const std::map<std::string, std::set<std::string>>& group_params() {
           "beta_y", "charge", "energy", "N_particle"}},
         {"BendP",
          {"angle_ref", "Bn0_ref", "e1", "e2",
-          "e1_rect", "e2_rect", "edge1_int", "edge2_int", "g_ref",
-          "h1", "h2", "Kn0_from_g_ref", "L_chord", "L_sagitta", "L_rectangle",
-          "multipole_geometry", "radius_ref", "ref_geometry", "tilt_ref"}},
+          "e1_rect", "e2_rect", "edge1_int", "edge2_int", "field_geometry",
+          "g_ref", "h1", "h2", "Kn0_from_g_ref", "L_chord", "L_sagitta",
+          "L_rectangle", "radius_ref", "ref_geometry", "tilt_ref"}},
         {"BodyShiftP",
          {"x_offset", "y_offset", "z_offset", "x_rot", "y_rot", "z_rot"}},
         {"ConverterP", {"species_out", "E_tot_ref_out"}},
@@ -150,9 +150,9 @@ enum_values() {
               {"shape",
                {"RECTANGULAR", "ELLIPTICAL", "VERTICES", "CUSTOM_SHAPE"}}}},
             {"BendP",
-             {// multipole_geometry has no ARC setting: with `ref_geometry: ARC`
+             {// field_geometry has no ARC setting: with `ref_geometry: ARC`
               // the FOLLOWS_REF_GEOMETRY default already means vertically pure.
-              {"multipole_geometry",
+              {"field_geometry",
                {"FOLLOWS_REF_GEOMETRY", "VERTICALLY_PURE", "HORIZONTALLY_PURE",
                 "CHORD", "ENTRANCE_COORDS", "EXIT_COORDS"}},
               {"ref_geometry",

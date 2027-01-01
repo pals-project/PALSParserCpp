@@ -18,7 +18,7 @@ jobs:
     name: standard examples
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # The standard is validated at a pinned commit, so changes to it cannot
       # break unrelated PRs. Bump the pin by hand, in a PR of its own.
       - name: Read the pinned PALS standard commit
@@ -27,7 +27,7 @@ jobs:
           sha=$(grep -vE '^[[:space:]]*(#|$)' tests/standard_examples_git_reference.txt | head -n1)
           echo "sha=${sha}" >> "$GITHUB_OUTPUT"
       - name: Checkout PALS repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: pals-project/pals
           ref: ${{ steps.pin.outputs.sha }}
